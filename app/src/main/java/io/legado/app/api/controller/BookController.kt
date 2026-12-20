@@ -206,7 +206,7 @@ object BookController {
     suspend fun saveBook(postData: String?): ReturnData {
         val returnData = ReturnData()
         GSON.fromJsonObject<Book>(postData).getOrNull()?.let { book ->
-            AppWebDav.uploadBookProgress(book)
+            AppWebDav.uploadBookProgress(BookProgress(book)) { book.syncTime = System.currentTimeMillis() }
             book.save()
             return returnData.setData("")
         }

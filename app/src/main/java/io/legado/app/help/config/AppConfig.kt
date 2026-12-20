@@ -451,6 +451,15 @@ object AppConfig : SharedPreferences.OnSharedPreferenceChangeListener {
 
     val syncBookProgress get() = appCtx.getPrefBoolean(PreferKey.syncBookProgress, true)
 
+    val timedProgressSync: Boolean
+        get() = syncBookProgress && appCtx.getPrefBoolean(PreferKey.timedProgressSync, false)
+
+    val progressIntervalOptions = listOf(15, 30, 60, 120, 300)
+
+    val progressIntervalSeconds: Int
+        get() = appCtx.getPrefString(PreferKey.progressIntervalSeconds)?.toIntOrNull()
+            ?.takeIf { it in progressIntervalOptions } ?: 30
+
     val mediaButtonOnExit get() = appCtx.getPrefBoolean("mediaButtonOnExit", true)
 
     val replaceEnableDefault get() = appCtx.getPrefBoolean(PreferKey.replaceEnableDefault, true)

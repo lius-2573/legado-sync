@@ -37,6 +37,7 @@ import io.legado.app.data.entities.BookProgress
 import io.legado.app.data.entities.BookSource
 import io.legado.app.exception.NoStackTraceException
 import io.legado.app.help.AppWebDav
+import io.legado.app.help.ProgressSync
 import io.legado.app.help.IntentData
 import io.legado.app.help.TTS
 import io.legado.app.help.book.BookHelp
@@ -317,6 +318,7 @@ class ReadBookActivity : BaseReadBookActivity(),
     @SuppressLint("UnspecifiedRegisterReceiverFlag")
     override fun onResume() {
         super.onResume()
+        ProgressSync.resume(bookChanged)
         ReadBook.readStartTime = System.currentTimeMillis()
         if (bookChanged) {
             bookChanged = false
@@ -340,10 +342,11 @@ class ReadBookActivity : BaseReadBookActivity(),
         autoPageStop()
         backupJob?.cancel()
         ReadBook.saveRead()
+        ProgressSync.pause()
         unregisterReceiver(timeBatteryReceiver)
         upSystemUiVisibility()
         if (!BuildConfig.DEBUG) {
-            ReadBook.uploadProgress()
+            if (!AppConfig.timedProgressSync) ReadBook.uploadProgress()
             Backup.autoBack(this)
         }
     }
@@ -409,6 +412,9 @@ class ReadBookActivity : BaseReadBookActivity(),
             }
         }
         lifecycleScope.launch {
+            if (AppConfig.timedProgressSync) {
+                menu.findItem(R.id.menu_get_progress)?.setTitle(R.string.sync_book_progress_t)
+            }
             menu.findItem(R.id.menu_get_progress)?.isVisible = withContext(IO) {
                 AppWebDav.isOk
             }

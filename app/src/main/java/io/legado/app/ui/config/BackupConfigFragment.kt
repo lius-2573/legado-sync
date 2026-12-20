@@ -52,6 +52,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import splitties.init.appCtx
+import java.text.DateFormat
+import java.util.Date
 import kotlin.collections.set
 import kotlin.coroutines.coroutineContext
 
@@ -60,6 +62,7 @@ class BackupConfigFragment : PreferenceFragment(),
     MenuProvider {
 
     private val viewModel by activityViewModels<ConfigViewModel>()
+    private val progressSyncPrefs by lazy { appCtx.getSharedPreferences("progress_sync", 0) }
     private val waitDialog by lazy { WaitDialog(requireContext()) }
     private var backupJob: Job? = null
     private var restoreJob: Job? = null
@@ -122,6 +125,11 @@ class BackupConfigFragment : PreferenceFragment(),
 
     override fun onCreatePreferences(savedInstanceState: Bundle?, rootKey: String?) {
         addPreferencesFromResource(R.xml.pref_config_backup)
+        findPreference<ListPreference>(PreferKey.progressIntervalSeconds)?.apply {
+            val options = AppConfig.progressIntervalOptions
+            entryValues = options.map { it.toString() }.toTypedArray()
+            entries = options.map { getString(R.string.progress_sync_seconds, it) }.toTypedArray()
+        }
         findPreference<EditTextPreference>(PreferKey.webDavPassword)?.let {
             it.setOnBindEditTextListener { editText ->
                 editText.inputType =
@@ -155,6 +163,8 @@ class BackupConfigFragment : PreferenceFragment(),
         super.onViewCreated(view, savedInstanceState)
         activity?.setTitle(R.string.backup_restore)
         preferenceManager.sharedPreferences?.registerOnSharedPreferenceChangeListener(this)
+        progressSyncPrefs.registerOnSharedPreferenceChangeListener(this)
+        updateProgressSyncStatus()
         listView.setEdgeEffectColor(primaryColor)
         activity?.addMenuProvider(this, viewLifecycleOwner)
         if (!LocalConfig.backupHelpVersionIsLast) {
@@ -185,6 +195,10 @@ class BackupConfigFragment : PreferenceFragment(),
     }
 
     override fun onSharedPreferenceChanged(sharedPreferences: SharedPreferences?, key: String?) {
+        if (sharedPreferences === progressSyncPrefs) {
+            updateProgressSyncStatus()
+            return
+        }
         when (key) {
             PreferKey.backupPath -> upPreferenceSummary(key, getPrefString(key))
             PreferKey.webDavUrl,
@@ -197,6 +211,18 @@ class BackupConfigFragment : PreferenceFragment(),
 
             PreferKey.webDavDeviceName -> upPreferenceSummary(key, getPrefString(key))
         }
+    }
+
+    private fun updateProgressSyncStatus() {
+        val status = progressSyncPrefs.getString("status", null)
+            ?.takeIf { it.isNotBlank() } ?: getString(R.string.progress_sync_no_status)
+        val lastSuccess = progressSyncPrefs.getLong("lastSuccess", 0L)
+        val time = if (lastSuccess > 0) {
+            DateFormat.getDateTimeInstance().format(Date(lastSuccess))
+        } else {
+            getString(R.string.progress_sync_never)
+        }
+        upPreferenceSummary("progressSyncStatus", getString(R.string.progress_sync_details, status, time))
     }
 
     private fun upPreferenceSummary(preferenceKey: String, value: String?) {
@@ -244,6 +270,7 @@ class BackupConfigFragment : PreferenceFragment(),
         when (preference.key) {
             PreferKey.backupPath -> selectBackupPath.launch()
             PreferKey.restoreIgnore -> backupIgnore()
+            "progressSyncStatus" -> showDialogFragment<AppLogDialog>()
             "web_dav_backup" -> backup()
             "web_dav_restore" -> restore()
             "import_old" -> restoreOld.launch()
@@ -410,6 +437,7 @@ class BackupConfigFragment : PreferenceFragment(),
     }
 
     override fun onDestroyView() {
+        progressSyncPrefs.unregisterOnSharedPreferenceChangeListener(this)
         super.onDestroyView()
         waitDialog.dismiss()
     }

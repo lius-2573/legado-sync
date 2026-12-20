@@ -108,6 +108,35 @@ open class WebDav(
     }
     val host: String? get() = url.host
 
+    /** Only a real 404 permits creation. Never treat a failed GET as an empty file. */
+    internal data class Version(val json: String, val etag: String?, val modified: String?)
+
+    internal suspend fun readVersion(): Version? {
+        val target = requireNotNull(httpUrl)
+        return webDavClient.newCallResponse {
+            url(target)
+            header("Cache-Control", "no-cache")
+        }.use {
+            if (it.code == 404) return@use null
+            check(it.code == 200) { "GET HTTP ${it.code}" }
+            Version(requireNotNull(it.body).string(), it.header("ETag"), it.header("Last-Modified"))
+        }
+    }
+
+    internal suspend fun writeVersion(json: String, old: Version?) {
+        val target = requireNotNull(httpUrl)
+        webDavClient.newCallResponse {
+            url(target)
+            when {
+                old == null -> header("If-None-Match", "*")
+                old.etag != null && !old.etag.startsWith("W/") -> header("If-Match", old.etag)
+                old.modified != null -> header("If-Unmodified-Since", old.modified)
+                else -> error("缺少 WebDAV 文件版本，暂停覆盖")
+            }
+            put(json.toRequestBody("application/json".toMediaType()))
+        }.use { check(it.code in listOf(200, 201, 204)) { "PUT HTTP ${it.code}" } }
+    }
+
     /**
      * 获取当前url文件信息
      */

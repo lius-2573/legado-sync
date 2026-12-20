@@ -815,6 +815,14 @@
     <string name="current_progress_exceeds_cloud">The current progress exceeds the cloud progress. Do you want to synchronize?</string>
     <string name="sync_book_progress_t">Synchronous reading progress</string>
     <string name="sync_book_progress_s">Synchronize reading progress when entering / exiting the reading interface</string>
+    <string name="timed_progress_sync">Sync periodically while reading</string>
+    <string name="timed_progress_sync_summary">Sync reading progress with WebDAV at the selected interval</string>
+    <string name="progress_sync_interval">Sync interval</string>
+    <string name="progress_sync_seconds">%1$d seconds</string>
+    <string name="progress_sync_status">Reading progress sync status</string>
+    <string name="progress_sync_no_status">No sync activity yet</string>
+    <string name="progress_sync_never">Never</string>
+    <string name="progress_sync_details">%1$s\nLast successful sync: %2$s\nTap to view the app log</string>
     <string name="create_bookmark_error">Failed to create bookmark</string>
     <string name="single_url">Single URL</string>
     <string name="export_bookshelf">Export the list of books</string>

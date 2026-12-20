@@ -9,6 +9,7 @@ import io.legado.app.data.entities.BookProgress
 import io.legado.app.data.entities.BookSource
 import io.legado.app.data.entities.ReadRecord
 import io.legado.app.help.AppWebDav
+import io.legado.app.help.ProgressSync
 import io.legado.app.help.book.BookHelp
 import io.legado.app.help.book.ContentProcessor
 import io.legado.app.help.book.isLocal
@@ -783,21 +784,33 @@ object ReadBook : CoroutineScope by MainScope() {
         saveRead()
     }
 
-    fun saveRead(pageChanged: Boolean = false) {
+    fun applyCloudProgress(progress: BookProgress) {
+        setProgress(progress)
+        saveRead(cloud = progress)
+    }
+
+    fun saveRead(pageChanged: Boolean = false, cloud: BookProgress? = null) {
+        val book = book ?: return
+        val index = durChapterIndex
+        val position = durChapterPos
+        val time = cloud?.durChapterTime ?: System.currentTimeMillis()
         executor.execute {
-            val book = book ?: return@execute
             book.lastCheckCount = 0
-            book.durChapterTime = System.currentTimeMillis()
-            val chapterChanged = book.durChapterIndex != durChapterIndex
-            book.durChapterIndex = durChapterIndex
-            book.durChapterPos = durChapterPos
+            val chapterChanged = book.durChapterIndex != index
+            val moved = chapterChanged || book.durChapterPos != position
+            book.durChapterTime = time
+            book.durChapterIndex = index
+            book.durChapterPos = position
             if (!pageChanged || chapterChanged) {
-                appDb.bookChapterDao.getChapter(book.bookUrl, durChapterIndex)?.let {
+                appDb.bookChapterDao.getChapter(book.bookUrl, index)?.let {
                     book.durChapterTitle = it.getDisplayTitle(
                         ContentProcessor.get(book.name, book.origin).getTitleReplaceRules(),
                         book.getUseReplaceRule()
                     )
                 }
+            }
+            if (cloud == null && moved && AppConfig.timedProgressSync) {
+                ProgressSync.record(BookProgress(book), chapterChanged)
             }
             appDb.bookDao.update(book)
         }

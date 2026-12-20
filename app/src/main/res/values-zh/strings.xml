@@ -816,6 +816,14 @@
     <string name="current_progress_exceeds_cloud">当前进度超过云端进度，是否同步？</string>
     <string name="sync_book_progress_t">同步阅读进度</string>
     <string name="sync_book_progress_s">进入退出阅读界面时同步阅读进度</string>
+    <string name="timed_progress_sync">阅读时定时同步</string>
+    <string name="timed_progress_sync_summary">阅读期间按设定间隔通过 WebDAV 同步阅读进度</string>
+    <string name="progress_sync_interval">同步间隔</string>
+    <string name="progress_sync_seconds">%1$d 秒</string>
+    <string name="progress_sync_status">阅读进度同步状态</string>
+    <string name="progress_sync_no_status">暂无同步记录</string>
+    <string name="progress_sync_never">暂无</string>
+    <string name="progress_sync_details">%1$s\n上次同步成功：%2$s\n点击查看应用日志</string>
     <string name="create_bookmark_error">创建书签失败</string>
     <string name="single_url">单 URL</string>
     <string name="export_bookshelf">导出书单</string>

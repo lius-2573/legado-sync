@@ -50,6 +50,26 @@
             app:allowDividerBelow="false"
             app:iconSpaceReserved="false" />
 
+        <io.legado.app.lib.prefs.SwitchPreference
+            android:key="timedProgressSync"
+            android:dependency="syncBookProgress"
+            android:defaultValue="false"
+            android:title="@string/timed_progress_sync"
+            android:summary="@string/timed_progress_sync_summary"
+            app:iconSpaceReserved="false" />
+
+        <io.legado.app.lib.prefs.NameListPreference
+            android:key="progressIntervalSeconds"
+            android:dependency="timedProgressSync"
+            android:defaultValue="30"
+            android:title="@string/progress_sync_interval"
+            app:iconSpaceReserved="false" />
+
+        <io.legado.app.lib.prefs.Preference
+            android:key="progressSyncStatus"
+            android:title="@string/progress_sync_status"
+            app:iconSpaceReserved="false" />
+
     </io.legado.app.lib.prefs.PreferenceCategory>
 
     <io.legado.app.lib.prefs.PreferenceCategory

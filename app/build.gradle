@@ -11,7 +11,7 @@ plugins {
     alias libs.plugins.kotlin.parcelize
     alias libs.plugins.room
     alias libs.plugins.ksp
-    alias libs.plugins.google.services
+    // Sync builds have no Firebase client; do not use the upstream google-services.json.
 }
 apply from: 'download.gradle'
 
@@ -47,7 +47,7 @@ android {
         }
     }
     defaultConfig {
-        applicationId "io.legado.app"
+        applicationId "io.legado.app.sync"
         minSdk 21
         targetSdk 34
         versionCode 10000 + gitCommits

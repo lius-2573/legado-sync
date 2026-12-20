@@ -16,6 +16,7 @@ import io.legado.app.data.entities.BookChapter
 import io.legado.app.data.entities.BookProgress
 import io.legado.app.exception.NoStackTraceException
 import io.legado.app.help.AppWebDav
+import io.legado.app.help.ProgressSync
 import io.legado.app.help.book.BookHelp
 import io.legado.app.help.book.ContentProcessor
 import io.legado.app.help.book.isLocal
@@ -121,7 +122,10 @@ class ReadBookViewModel(application: Application) : BaseViewModel(application) {
         } else {
             ReadBook.loadOrUpContent()
         }
-        if (ReadBook.chapterChanged) {
+        if (AppConfig.timedProgressSync) {
+            ProgressSync.opened(book, ReadBook.chapterChanged)
+            ReadBook.chapterChanged = false
+        } else if (ReadBook.chapterChanged) {
             // 有章节跳转不同步阅读进度
             ReadBook.chapterChanged = false
         } else if (!isSameBook || !BaseReadAloudService.isRun) {
@@ -230,6 +234,11 @@ class ReadBookViewModel(application: Application) : BaseViewModel(application) {
         alertSync: ((progress: BookProgress) -> Unit)? = null
     ) {
         if (!AppConfig.syncBookProgress) return
+        if (AppConfig.timedProgressSync) {
+            // Manual checks must observe the same pending edits and version guards as polling.
+            ProgressSync.flush()
+            return
+        }
         execute {
             AppWebDav.getBookProgress(book)
                 ?: throw NoStackTraceException("没有进度")
@@ -264,6 +273,7 @@ class ReadBookViewModel(application: Application) : BaseViewModel(application) {
             ReadBook.resetData(book)
             ReadBook.upMsg(null)
             ReadBook.loadContent(resetPageOffset = true)
+            if (AppConfig.timedProgressSync) ProgressSync.opened(book, false)
         }.onError {
             context.toastOnUi("换源失败\n${it.localizedMessage}")
             ReadBook.upMsg(null)

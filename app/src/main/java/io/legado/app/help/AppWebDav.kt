@@ -32,7 +32,7 @@ object AppWebDav {
     private val exportsWebDavUrl get() = "${rootWebDavUrl}books/"
     private val bgWebDavUrl get() = "${rootWebDavUrl}background/"
 
-    var authorization: Authorization? = null
+    @Volatile var authorization: Authorization? = null
         private set
 
     var defaultBookWebDav: RemoteBookWebDav? = null
@@ -231,6 +231,10 @@ object AppWebDav {
     }
 
     suspend fun uploadBookProgress(book: Book) {
+        if (AppConfig.timedProgressSync) {
+            ProgressSync.flush()
+            return
+        }
         val authorization = authorization ?: return
         if (!AppConfig.syncBookProgress) return
         if (!NetworkUtils.isAvailable()) return
@@ -246,6 +250,10 @@ object AppWebDav {
     }
 
     suspend fun uploadBookProgress(bookProgress: BookProgress, onSuccess: (() -> Unit)? = null) {
+        if (AppConfig.timedProgressSync) {
+            ProgressSync.record(bookProgress, true)
+            return
+        }
         try {
             val authorization = authorization ?: return
             if (!AppConfig.syncBookProgress) return
@@ -257,6 +265,13 @@ object AppWebDav {
         } catch (e: Exception) {
             AppLog.put("上传进度失败\n${e.localizedMessage}", e)
         }
+    }
+
+    internal fun progressClient(name: String, author: String, auth: Authorization): WebDav {
+        val url = getProgressUrl(name, author)
+        check(auth === authorization && auth.username == appCtx.getPrefString(PreferKey.webDavAccount) &&
+            auth.password == appCtx.getPrefString(PreferKey.webDavPassword)) { "WebDAV 配置已变更" }
+        return WebDav(url, auth)
     }
 
     private fun getProgressUrl(name: String, author: String): String {
