@@ -46,6 +46,9 @@ class ImportRssSourceDialog() : BaseDialogFragment(R.layout.dialog_recycler_view
     private val binding by viewBinding(DialogRecyclerViewBinding::bind)
     private val viewModel by viewModels<ImportRssSourceViewModel>()
     private val adapter by lazy { SourcesAdapter(requireContext()) }
+    private var switchingToOtherType = false
+    private var pendingMismatch: SourceMismatchInfo? = null
+    private var mismatchDialogShown = false
 
     override fun onStart() {
         super.onStart()
@@ -54,7 +57,7 @@ class ImportRssSourceDialog() : BaseDialogFragment(R.layout.dialog_recycler_view
 
     override fun onDismiss(dialog: DialogInterface) {
         super.onDismiss(dialog)
-        if (arguments?.getBoolean("finishOnDismiss") == true) {
+        if (!switchingToOtherType && arguments?.getBoolean("finishOnDismiss") == true) {
             activity?.finish()
         }
     }
@@ -73,6 +76,10 @@ class ImportRssSourceDialog() : BaseDialogFragment(R.layout.dialog_recycler_view
         }
         binding.tvOk.visible()
         binding.tvOk.setOnClickListener {
+            pendingMismatch?.let { mismatch ->
+                switchToBookSourceImport(mismatch)
+                return@setOnClickListener
+            }
             val waitDialog = WaitDialog(requireContext())
             waitDialog.show()
             viewModel.importSelect {
@@ -98,6 +105,30 @@ class ImportRssSourceDialog() : BaseDialogFragment(R.layout.dialog_recycler_view
                 visible()
             }
         }
+        viewModel.mismatchLiveData.observe(this) { mismatch ->
+            pendingMismatch = mismatch
+            binding.rotateLoading.gone()
+            binding.tvFooterLeft.gone()
+            val msg = getString(
+                R.string.import_source_mismatch_expect_rss_found_book,
+                mismatch.detectedCount
+            )
+            binding.tvMsg.apply {
+                text = msg
+                visible()
+            }
+            binding.tvOk.setText(R.string.import_switch_to_book_source)
+            if (!mismatchDialogShown && savedInstanceState == null) {
+                mismatchDialogShown = true
+                alert(R.string.import_source_type_mismatch_title) {
+                    setMessage(msg)
+                    positiveButton(R.string.import_switch_to_book_source) {
+                        switchToBookSourceImport(mismatch)
+                    }
+                    negativeButton(R.string.cancel)
+                }
+            }
+        }
         viewModel.successLiveData.observe(this) {
             binding.rotateLoading.gone()
             if (it > 0) {
@@ -116,6 +147,17 @@ class ImportRssSourceDialog() : BaseDialogFragment(R.layout.dialog_recycler_view
             return
         }
         viewModel.importSource(source)
+    }
+
+    private fun switchToBookSourceImport(mismatch: SourceMismatchInfo) {
+        if (switchingToOtherType) return
+        val fm = parentFragmentManager
+        if (fm.isStateSaved) return
+        switchingToOtherType = true
+        val finishOnDismiss = arguments?.getBoolean("finishOnDismiss") == true
+        dismissAllowingStateLoss()
+        ImportBookSourceDialog(mismatch.switchSource, finishOnDismiss)
+            .show(fm, ImportBookSourceDialog::class.simpleName)
     }
 
     private fun upSelectText() {

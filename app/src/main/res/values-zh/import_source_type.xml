@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="import_source_type_mismatch_title">源类型不匹配</string>
+    <string name="import_source_mismatch_expect_book_found_rss">检测到导入内容为订阅源（共 %1$d 条），而非书源。是否一键切换为订阅源导入？</string>
+    <string name="import_source_mismatch_expect_rss_found_book">检测到导入内容为书源（共 %1$d 条），而非订阅源。是否一键切换为书源导入？</string>
+    <string name="import_switch_to_rss_source">切换为订阅源导入</string>
+    <string name="import_switch_to_book_source">切换为书源导入</string>
+    <string name="import_source_type_mixed">内容同时包含混合或不完整的源类型，无法导入</string>
+</resources>

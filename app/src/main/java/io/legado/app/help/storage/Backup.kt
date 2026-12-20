@@ -3,6 +3,7 @@ package io.legado.app.help.storage
 import android.content.Context
 import android.net.Uri
 import androidx.documentfile.provider.DocumentFile
+import io.legado.app.R
 import io.legado.app.constant.AppLog
 import io.legado.app.constant.PreferKey
 import io.legado.app.data.appDb
@@ -16,6 +17,7 @@ import io.legado.app.help.config.ThemeConfig
 import io.legado.app.help.coroutine.Coroutine
 import io.legado.app.utils.*
 import io.legado.app.utils.compress.ZipUtils
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers.IO
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
@@ -40,11 +42,13 @@ object Backup {
     }
     val zipFilePath = "${appCtx.externalFiles.absolutePath}${File.separator}tmp_backup.zip"
 
-    private val mutex = Mutex()
+    // Backup and restore both use the same temporary ZIP and extraction directory.
+    internal val mutex = Mutex()
 
     private val backupFileNames by lazy {
         arrayOf(
             "bookshelf.json",
+            LocalBookBackup.MANIFEST,
             "bookmark.json",
             "bookGroup.json",
             "bookSource.json",
@@ -78,7 +82,10 @@ object Backup {
         }
     }
 
+    @Volatile private var nextAttempt = 0L
+
     private fun shouldBackup(): Boolean {
+        if (android.os.SystemClock.elapsedRealtime() < nextAttempt) return false
         val lastBackup = LocalConfig.lastBackup
         return lastBackup + TimeUnit.DAYS.toMillis(1) < System.currentTimeMillis()
     }
@@ -88,9 +95,10 @@ object Backup {
             Coroutine.async {
                 mutex.withLock {
                     if (shouldBackup()) {
+                        nextAttempt = android.os.SystemClock.elapsedRealtime() + TimeUnit.MINUTES.toMillis(15)
                         val backupZipFileName = getNowZipFileName()
                         if (!AppWebDav.hasBackUp(backupZipFileName)) {
-                            backup(context, AppConfig.backupPath)
+                            backupLocked(context, AppConfig.backupPath)
                         } else {
                             LocalConfig.lastBackup = System.currentTimeMillis()
                         }
@@ -102,11 +110,31 @@ object Backup {
         }
     }
 
-    suspend fun backup(context: Context, path: String?) {
-        LocalConfig.lastBackup = System.currentTimeMillis()
+    suspend fun backup(context: Context, path: String?): String = mutex.withLock {
+        backupLocked(context, path)
+    }
+
+    private suspend fun backupLocked(context: Context, path: String?): String {
         val aes = BackupAES()
         FileUtils.delete(backupPath)
-        writeListToJson(appDb.bookDao.all, "bookshelf.json", backupPath)
+        val books = appDb.bookDao.all
+        writeListToJson(books, "bookshelf.json", backupPath)
+        val messages = mutableListOf<String>()
+        if (AppConfig.backupLocalBooks) {
+            val local = LocalBookBackup.candidates(books)
+            val records = try {
+                LocalBookBackup.upload(local)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                AppLog.put("原文件备份不可用：${e.localizedMessage}")
+                emptyList()
+            }
+            writeListToJson(records, LocalBookBackup.MANIFEST, backupPath)
+            if (local.size > records.size) {
+                messages.add(context.getString(R.string.backup_books_partial, local.size - records.size))
+            }
+        }
         writeListToJson(appDb.bookmarkDao.all, "bookmark.json", backupPath)
         writeListToJson(appDb.bookGroupDao.all, "bookGroup.json", backupPath)
         writeListToJson(appDb.bookSourceDao.all, "bookSource.json", backupPath)
@@ -182,7 +210,8 @@ object Backup {
         } else {
             zipFileName
         }
-        if (ZipUtils.zipFiles(paths, zipFilePath)) {
+        check(ZipUtils.zipFiles(paths, zipFilePath)) { "无法生成备份压缩包" }
+        val localOk = try {
             when {
                 path.isNullOrBlank() -> {
                     copyBackup(context.getExternalFilesDir(null)!!, backupFileName)
@@ -196,10 +225,30 @@ object Backup {
                     copyBackup(File(path), backupFileName)
                 }
             }
+            true
+        } catch (e: Exception) {
+            coroutineContext.ensureActive()
+            AppLog.put("本地备份目录写入失败：${e.localizedMessage}")
+            false
+        }
+        messages.add(context.getString(if (localOk) R.string.backup_local_ok else R.string.backup_local_error))
+        val remoteOk = try {
             AppWebDav.backUpWebDav(zipFileName)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            AppLog.put("WebDAV 备份上传失败：${e.localizedMessage}")
+            false
+        }
+        if (remoteOk) messages.add(context.getString(R.string.backup_remote_ok))
+        else if (AppWebDav.isOk || AppConfig.backupLocalBooks ||
+            !appCtx.getPrefString(PreferKey.webDavAccount).isNullOrBlank()) {
+            messages.add(context.getString(R.string.backup_remote_error))
         }
         FileUtils.delete(backupPath)
         FileUtils.delete(zipFilePath)
+        check(localOk || remoteOk) { messages.joinToString("\n") }
+        if (remoteOk || !AppConfig.backupLocalBooks) LocalConfig.lastBackup = System.currentTimeMillis()
         coroutineContext.ensureActive()
         ReadBookConfig.getAllPicBgStr().map {
             if (it.contains(File.separator)) {
@@ -208,8 +257,16 @@ object Backup {
                 appCtx.externalFiles.getFile("bg", it)
             }
         }.let {
-            AppWebDav.upBgs(it.toTypedArray())
+            if (remoteOk) try {
+                AppWebDav.upBgs(it.toTypedArray())
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                AppLog.put("背景图片上传失败：${e.localizedMessage}")
+                messages.add(context.getString(R.string.backup_bg_error))
+            }
         }
+        return messages.joinToString("\n").also { AppLog.put(it) }
     }
 
     private suspend fun writeListToJson(list: List<Any>, fileName: String, path: String) {

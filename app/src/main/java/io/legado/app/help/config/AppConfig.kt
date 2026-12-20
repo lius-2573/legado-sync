@@ -451,6 +451,8 @@ object AppConfig : SharedPreferences.OnSharedPreferenceChangeListener {
 
     val syncBookProgress get() = appCtx.getPrefBoolean(PreferKey.syncBookProgress, true)
 
+    val backupLocalBooks get() = appCtx.getPrefBoolean(PreferKey.backupLocalBooks, false)
+
     val timedProgressSync: Boolean
         get() = syncBookProgress && appCtx.getPrefBoolean(PreferKey.timedProgressSync, false)
 

@@ -1,0 +1,11 @@
+<resources>
+    <string name="backup_local_books">Back up and restore local books via WebDAV</string>
+    <string name="backup_local_books_hint">Upload original book files separately to localBooks/ during backup. Restore missing files on this device. Enable on each device. Requires HTTPS; up to 512 MB per book. Uses data and cloud storage.</string>
+    <string name="backup_books_partial">%1$d local book files not backed up. See app log.</string>
+    <string name="backup_local_ok">Local ZIP saved</string>
+    <string name="backup_local_error">Local ZIP not saved. Check folder access and space.</string>
+    <string name="backup_remote_ok">ZIP uploaded to WebDAV</string>
+    <string name="backup_remote_error">ZIP not uploaded. Check network and WebDAV settings.</string>
+    <string name="backup_bg_error">Some backgrounds were not uploaded.</string>
+    <string name="restore_books_partial">Settings restored; %1$d local books need attention. See app log.</string>
+</resources>

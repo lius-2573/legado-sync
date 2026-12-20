@@ -19,8 +19,11 @@ import io.legado.app.help.AppWebDav
 import io.legado.app.help.ProgressSync
 import io.legado.app.help.book.BookHelp
 import io.legado.app.help.book.ContentProcessor
+import io.legado.app.help.book.isEpub
 import io.legado.app.help.book.isLocal
 import io.legado.app.help.book.isLocalModified
+import io.legado.app.help.book.isMobi
+import io.legado.app.help.book.removeLocalUriCache
 import io.legado.app.help.book.removeType
 import io.legado.app.help.book.simulatedTotalChapterNum
 import io.legado.app.help.config.AppConfig
@@ -28,7 +31,10 @@ import io.legado.app.help.coroutine.Coroutine
 import io.legado.app.model.ImageProvider
 import io.legado.app.model.ReadAloud
 import io.legado.app.model.ReadBook
+import io.legado.app.model.localBook.EpubFile
 import io.legado.app.model.localBook.LocalBook
+import io.legado.app.model.localBook.MobiFile
+import io.legado.app.model.localBook.TextFile
 import io.legado.app.model.webBook.WebBook
 import io.legado.app.service.BaseReadAloudService
 import io.legado.app.ui.book.read.page.entities.TextChapter
@@ -50,19 +56,23 @@ import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.take
 import java.io.File
 import java.io.FileInputStream
-import java.io.FileNotFoundException
 import java.io.FileOutputStream
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * 阅读界面数据处理
  */
 class ReadBookViewModel(application: Application) : BaseViewModel(application) {
-    val permissionDenialLiveData = MutableLiveData<Int>()
+    val localBookAccessIssueLiveData = MutableLiveData<LocalBookAccessIssue>()
+    val localBookReauthorizedUrlLiveData = MutableLiveData<String>()
+    val reauthCoordinator = LocalBookReauthCoordinator()
     var isInitFinish = false
     var searchContentQuery = ""
     var searchResultList: List<SearchResult>? = null
     var searchResultIndex: Int = 0
     private var changeSourceCoroutine: Coroutine<*>? = null
+    private val accessIssueIdGenerator = AtomicLong(0L)
+    private var lastLocalBookAccessIssue: LocalBookAccessIssue? = null
 
     init {
         AppConfig.detectClickArea()
@@ -104,6 +114,9 @@ class ReadBookViewModel(application: Application) : BaseViewModel(application) {
             ReadBook.resetData(book)
         }
         isInitFinish = true
+        if (book.isLocal) {
+            reauthCoordinator.onBookOpened(book.bookUrl)
+        }
         if (!book.isLocal && book.tocUrl.isEmpty() && !loadBookInfo(book)) {
             return
         }
@@ -113,8 +126,13 @@ class ReadBookViewModel(application: Application) : BaseViewModel(application) {
         if ((ReadBook.chapterSize == 0 || book.isLocalModified()) && !loadChapterListAwait(book)) {
             return
         }
+        if (book.isLocal) {
+            onLocalBookAccessRestored(book.bookUrl)
+        }
         ReadBook.upMsg(null)
-        if (ReadBook.durChapterIndex > ReadBook.simulatedChapterSize - 1) {
+        if (ReadBook.simulatedChapterSize > 0 &&
+            ReadBook.durChapterIndex > ReadBook.simulatedChapterSize - 1
+        ) {
             ReadBook.durChapterIndex = ReadBook.simulatedChapterSize - 1
         }
         if (!isSameBook) {
@@ -139,14 +157,209 @@ class ReadBookViewModel(application: Application) : BaseViewModel(application) {
 
     private fun checkLocalBookFileExist(book: Book): Boolean {
         try {
-            LocalBook.getBookInputStream(book)
+            LocalBook.getBookInputStream(book).use { }
             return true
         } catch (e: Throwable) {
-            ReadBook.upMsg("打开本地书籍出错: ${e.localizedMessage}")
-            if (e is FileNotFoundException) {
-                permissionDenialLiveData.postValue(0)
-            }
+            handleLocalBookAccessFailure(book, e, LocalBookAccessTrigger.OPEN_BOOK)
             return false
+        }
+    }
+
+    fun hasPendingLocalBookAccessIssue(): Boolean {
+        val book = ReadBook.book ?: return false
+        return book.isLocal && reauthCoordinator.hasPendingIssueFor(book.bookUrl)
+    }
+
+    fun retryCurrentLocalBook(manual: Boolean = false) {
+        val book = ReadBook.book ?: return
+        if (!book.isLocal) return
+        if (manual) {
+            reauthCoordinator.onManualRetryRequested(book.bookUrl)
+        }
+        execute {
+            initBook(book)
+        }.onError {
+            val msg = "初始化数据失败\n${it.localizedMessage}"
+            ReadBook.upMsg(msg)
+            AppLog.put(msg, it)
+        }.onFinally {
+            ReadBook.saveRead()
+        }
+    }
+
+    fun onLocalBookReauthDismissed(bookUrl: String) {
+        reauthCoordinator.onDialogDismissedWithoutAction(bookUrl)
+    }
+
+    fun onLocalBookReauthCancelled(bookUrl: String) {
+        reauthCoordinator.onPickerCancelled(bookUrl)
+        ReadBook.upMsg(context.getString(R.string.local_book_perm_cancelled))
+    }
+
+    fun onLocalBookDirSelected(treeUri: Uri) {
+        val book = ReadBook.book ?: return
+        if (!book.isLocal) return
+        val oldBookUrl = book.bookUrl
+        val displayFileName = book.originName.ifBlank { book.name }
+        val originalDirHint = lastLocalBookAccessIssue
+            ?.takeIf { it.bookUrl == oldBookUrl }
+            ?.originalDirHint
+            ?: LocalBookAccessClassifier.extractOriginalDirHint(oldBookUrl)
+        val progressSnapshot = LocalBookProgressSnapshot(
+            durChapterIndex = ReadBook.durChapterIndex,
+            durChapterPos = ReadBook.durChapterPos,
+            durChapterTitle = book.durChapterTitle,
+            durChapterTime = book.durChapterTime
+        )
+        execute {
+            ReadBook.upMsg(context.getString(R.string.local_book_perm_reauth_checking))
+            val matchedDoc = LocalBookAccessAndroid.findBookInTree(
+                treeUri = treeUri,
+                originName = book.originName
+            )
+            if (ReadBook.book !== book || book.bookUrl != oldBookUrl) return@execute
+            if (matchedDoc == null || context.contentResolver.openInputStream(matchedDoc.uri)?.use { true } != true) {
+                reauthCoordinator.onWrongDirectorySelected(oldBookUrl)
+                val msg = if (!originalDirHint.isNullOrBlank()) {
+                    context.getString(
+                        R.string.local_book_perm_wrong_dir_with_dir,
+                        displayFileName,
+                        originalDirHint
+                    )
+                } else {
+                    context.getString(R.string.local_book_perm_wrong_dir, displayFileName)
+                }
+                ReadBook.upMsg(msg)
+                context.toastOnUi(msg)
+                return@execute
+            }
+
+            val newBookUrl = matchedDoc.uri.toString()
+            check(oldBookUrl == newBookUrl || appDb.bookDao.has(newBookUrl) != true) { "所选文件已关联其他书籍" }
+            reauthCoordinator.onReauthRetryStarted(oldBookUrl, newBookUrl)
+            book.removeLocalUriCache()
+            TextFile.clear()
+            if (book.isEpub) EpubFile.clear()
+            if (book.isMobi) MobiFile.clear()
+
+            if (newBookUrl != oldBookUrl) {
+                val oldBook = book.copy()
+                book.bookUrl = newBookUrl
+                book.durChapterIndex = progressSnapshot.durChapterIndex
+                book.durChapterPos = progressSnapshot.durChapterPos
+                book.durChapterTitle = progressSnapshot.durChapterTitle
+                book.durChapterTime = progressSnapshot.durChapterTime
+                book.save()
+                BookHelp.updateCacheFolder(oldBook, book)
+                localBookReauthorizedUrlLiveData.postValue(newBookUrl)
+            }
+            book.removeLocalUriCache()
+
+            ReadBook.clearTextChapter()
+            initBook(book)
+        }.onError {
+            reauthCoordinator.onRetryFailed(book.bookUrl)
+            val msg = "打开本地书籍出错: ${it.localizedMessage}"
+            ReadBook.upMsg(msg)
+            AppLog.put(msg, it)
+        }
+    }
+
+    private fun onLocalBookAccessRestored(bookUrl: String) {
+        if (lastLocalBookAccessIssue?.bookUrl == bookUrl) {
+            lastLocalBookAccessIssue = null
+        }
+        reauthCoordinator.onRetrySucceeded(bookUrl)
+    }
+
+    private fun classifyLocalBookFailure(book: Book, error: Throwable): LocalBookAccessIssueType {
+        val isContent = LocalBookAccessClassifier.isContentUri(book.bookUrl)
+        val hasGrant = if (isContent) {
+            LocalBookAccessAndroid.hasContentUriReadPermission(context, book.bookUrl)
+        } else {
+            false
+        }
+        return LocalBookAccessClassifier.classify(isContent, hasGrant, error)
+    }
+
+    private fun handleLocalBookAccessFailure(
+        book: Book,
+        error: Throwable,
+        trigger: LocalBookAccessTrigger
+    ) {
+        val issueType = classifyLocalBookFailure(book, error)
+        if (issueType == LocalBookAccessIssueType.PERMISSION_EXPIRED ||
+            issueType == LocalBookAccessIssueType.FILE_NOT_FOUND
+        ) {
+            emitLocalBookAccessIssue(book, error, issueType, trigger)
+        } else {
+            val msg = "打开本地书籍出错: ${error.localizedMessage}"
+            AppLog.put(msg, error)
+            ReadBook.upMsg(msg)
+        }
+    }
+
+    private fun emitLocalBookAccessIssue(
+        book: Book,
+        error: Throwable,
+        issueType: LocalBookAccessIssueType,
+        trigger: LocalBookAccessTrigger
+    ) {
+        val displayFileName = book.originName.ifBlank { book.name }
+        val originalDirHint = LocalBookAccessClassifier.extractOriginalDirHint(book.bookUrl)
+        val initialDirUriString = LocalBookAccessClassifier.extractTreeUriString(book.bookUrl)
+            ?: book.bookUrl.takeIf { LocalBookAccessClassifier.isContentUri(it) }
+        val pageMsg = buildLocalBookPageErrorMessage(issueType, displayFileName, originalDirHint)
+        ReadBook.upMsg(pageMsg)
+        AppLog.put(pageMsg)
+        val issue = LocalBookAccessIssue(
+            eventId = accessIssueIdGenerator.incrementAndGet(),
+            bookUrl = book.bookUrl,
+            bookName = book.name,
+            originName = book.originName,
+            type = issueType,
+            originalDirHint = originalDirHint,
+            initialDirUriString = initialDirUriString,
+            detailMessage = error.localizedMessage,
+            trigger = trigger
+        )
+        lastLocalBookAccessIssue = issue
+        localBookAccessIssueLiveData.postValue(issue)
+    }
+
+    private fun buildLocalBookPageErrorMessage(
+        issueType: LocalBookAccessIssueType,
+        displayFileName: String,
+        originalDirHint: String?
+    ): String {
+        return when (issueType) {
+            LocalBookAccessIssueType.PERMISSION_EXPIRED -> {
+                if (!originalDirHint.isNullOrBlank()) {
+                    context.getString(
+                        R.string.local_book_perm_page_expired_with_dir,
+                        displayFileName,
+                        originalDirHint
+                    )
+                } else {
+                    context.getString(R.string.local_book_perm_page_expired, displayFileName)
+                }
+            }
+
+            LocalBookAccessIssueType.FILE_NOT_FOUND -> {
+                if (!originalDirHint.isNullOrBlank()) {
+                    context.getString(
+                        R.string.local_book_perm_page_missing_with_dir,
+                        displayFileName,
+                        originalDirHint
+                    )
+                } else {
+                    context.getString(R.string.local_book_perm_page_missing, displayFileName)
+                }
+            }
+
+            LocalBookAccessIssueType.OTHER -> {
+                context.getString(R.string.local_book_perm_page_missing, displayFileName)
+            }
         }
     }
 
@@ -189,15 +402,14 @@ class ReadBookViewModel(application: Application) : BaseViewModel(application) {
                 }
                 return true
             }.onFailure {
-                when (it) {
-                    is SecurityException, is FileNotFoundException -> {
-                        permissionDenialLiveData.postValue(1)
-                    }
-
-                    else -> {
-                        AppLog.put("LoadTocError:${it.localizedMessage}", it)
-                        ReadBook.upMsg("LoadTocError:${it.localizedMessage}")
-                    }
+                val issueType = classifyLocalBookFailure(book, it)
+                if (issueType == LocalBookAccessIssueType.PERMISSION_EXPIRED ||
+                    issueType == LocalBookAccessIssueType.FILE_NOT_FOUND
+                ) {
+                    emitLocalBookAccessIssue(book, it, issueType, LocalBookAccessTrigger.LOAD_TOC)
+                } else {
+                    AppLog.put("LoadTocError:${it.localizedMessage}", it)
+                    ReadBook.upMsg("LoadTocError:${it.localizedMessage}")
                 }
                 return false
             }

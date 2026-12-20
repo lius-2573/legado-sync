@@ -3,8 +3,8 @@ package io.legado.app.ui.association
 import android.app.Application
 import android.net.Uri
 import androidx.lifecycle.MutableLiveData
+import io.legado.app.R
 import io.legado.app.base.BaseViewModel
-import io.legado.app.utils.contains
 import io.legado.app.utils.inputStream
 import io.legado.app.utils.readText
 
@@ -14,18 +14,25 @@ abstract class BaseAssociationViewModel(application: Application) : BaseViewMode
     val errorLive = MutableLiveData<String>()
 
     fun importJson(uri: Uri) {
-        when {
-            uri.inputStream(context).getOrNull().contains("bookSourceUrl") ->
+        val detectedType = uri.inputStream(context).getOrNull()?.use {
+            ImportSourceTypeDetector.detect(it).detectedType
+        } ?: ImportSourceType.UNKNOWN
+        when (detectedType) {
+            ImportSourceType.BOOK_SOURCE,
+            ImportSourceType.SOURCE_URLS ->
                 successLive.postValue(Pair("bookSource", uri.toString()))
-            else -> importJson(uri.readText(context))
+            ImportSourceType.RSS_SOURCE ->
+                successLive.postValue(Pair("rssSource", uri.toString()))
+            ImportSourceType.MIXED ->
+                errorLive.postValue(context.getString(R.string.import_source_type_mixed))
+            ImportSourceType.UNKNOWN ->
+                importJson(uri.readText(context))
         }
     }
 
     private fun importJson(json: String) {
         //暂时根据文件内容判断属于什么
         when {
-            json.contains("sourceUrl") ->
-                successLive.postValue(Pair("rssSource", json))
             json.contains("pattern") ->
                 successLive.postValue(Pair("replaceRule", json))
             json.contains("themeName") ->

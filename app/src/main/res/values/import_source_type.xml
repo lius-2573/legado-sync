@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="import_source_type_mismatch_title">Source type mismatch</string>
+    <string name="import_source_mismatch_expect_book_found_rss">Detected %1$d RSS source(s) instead of book source(s). Switch to RSS source import?</string>
+    <string name="import_source_mismatch_expect_rss_found_book">Detected %1$d book source(s) instead of RSS source(s). Switch to book source import?</string>
+    <string name="import_switch_to_rss_source">Switch to RSS import</string>
+    <string name="import_switch_to_book_source">Switch to book source import</string>
+    <string name="import_source_type_mixed">Content contains mixed or incomplete source types and cannot be imported</string>
+</resources>

@@ -29,6 +29,7 @@ import io.legado.app.help.DirectLinkUpload
 import io.legado.app.help.LauncherIconHelp
 import io.legado.app.help.book.isLocal
 import io.legado.app.help.book.upType
+import io.legado.app.help.config.AppConfig
 import io.legado.app.help.config.LocalConfig
 import io.legado.app.help.config.ReadBookConfig
 import io.legado.app.help.config.ThemeConfig
@@ -47,7 +48,9 @@ import io.legado.app.utils.isContentScheme
 import io.legado.app.utils.isJsonArray
 import io.legado.app.utils.openInputStream
 import io.legado.app.utils.toastOnUi
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers.Main
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import splitties.init.appCtx
@@ -59,7 +62,7 @@ import java.io.FileInputStream
  */
 object Restore {
 
-    suspend fun restore(context: Context, uri: Uri) {
+    suspend fun restore(context: Context, uri: Uri) = Backup.mutex.withLock {
         kotlin.runCatching {
             FileUtils.delete(Backup.backupPath)
             if (uri.isContentScheme()) {
@@ -71,30 +74,61 @@ object Restore {
             }
         }.onFailure {
             AppLog.put("复制解压文件出错\n${it.localizedMessage}", it)
-            return
+            return@withLock
         }
         kotlin.runCatching {
             restore(Backup.backupPath)
             LocalConfig.lastBackup = System.currentTimeMillis()
         }.onFailure {
+            if (it is CancellationException) throw it
             appCtx.toastOnUi("恢复备份出错\n${it.localizedMessage}")
             AppLog.put("恢复备份出错\n${it.localizedMessage}", it)
         }
+        Unit
     }
 
     suspend fun restore(path: String) {
         val aes = BackupAES()
+        var fileFailures = 0
         fileToListT<Book>(path, "bookshelf.json")?.let {
-            it.forEach { book ->
-                book.upType()
-            }
-            it.filter { book -> book.isLocal }
-                .forEach { book ->
-                    book.coverUrl = LocalBook.getCoverPath(book)
-                }
+            val records = if (AppConfig.backupLocalBooks) {
+                fileToListT<BookFileRecord>(path, LocalBookBackup.MANIFEST).orEmpty().associateBy { it.bookUrl }
+            } else emptyMap()
             val updateBooks = arrayListOf<Book>()
             val newBooks = arrayListOf<Book>()
-            it.forEach { book ->
+            val linkedUrls = hashSetOf<String>()
+            for (original in it) {
+                original.upType()
+                val record = records[original.bookUrl]
+                val book = if (original.isLocal && record != null) {
+                    try {
+                        LocalBookBackup.restore(original, record).also { linked ->
+                            check(linkedUrls.add(linked.bookUrl)) { "同一文件有多个书架记录" }
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        fileFailures++
+                        AppLog.put("恢复原文件失败《${original.name}》：${e.localizedMessage}")
+                        if (appDb.bookDao.getBook(original.name, original.author) != null ||
+                            appDb.bookDao.has(original.bookUrl) == true) continue
+                        original
+                    }
+                } else {
+                    if (original.isLocal && !LocalBookLink.readable(original)) {
+                        // Legacy ZIPs and skipped files contain a source-device URI only.
+                        // REPLACE on (name, author) would otherwise evict a working local copy.
+                        val existing = appDb.bookDao.getBook(original.name, original.author)
+                        if (existing != null && existing.bookUrl != original.bookUrl) {
+                            AppLog.put("保留本机书籍《${original.name}》：备份中的文件地址不可用")
+                            continue
+                        }
+                        fileFailures++
+                        AppLog.put("《${original.name}》未找到可用的原文件，请打开书籍授权目录或启用原文件恢复")
+                    }
+                    original
+                }
+                if (book.isLocal) book.coverUrl = LocalBook.getCoverPath(book)
                 if (appDb.bookDao.has(book.bookUrl) == true) {
                     updateBooks.add(book)
                 } else {
@@ -212,11 +246,20 @@ object Restore {
                 AppLog.put("恢复阅读界面出错\n${it.localizedMessage}", it)
             }
         }
-        AppWebDav.downBgs()
+        try {
+            AppWebDav.downBgs()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            AppLog.put("背景图片恢复失败：${e.localizedMessage}")
+        }
         appCtx.getSharedPreferences(path, "config")?.all?.let { map ->
             val edit = appCtx.defaultSharedPreferences.edit()
 
             map.forEach { (key, value) ->
+                // A restored archive must not redirect future uploads of private books.
+                if (AppConfig.backupLocalBooks && key in setOf(PreferKey.webDavUrl, PreferKey.webDavDir,
+                        PreferKey.webDavAccount, PreferKey.webDavPassword)) return@forEach
                 if (BackupConfig.keyIsNotIgnore(key)) {
                     when (key) {
                         PreferKey.webDavPassword -> {
@@ -252,7 +295,9 @@ object Restore {
             hideNavigationBar = appCtx.getPrefBoolean(PreferKey.hideNavigationBar)
             autoReadSpeed = appCtx.getPrefInt(PreferKey.autoReadSpeed, 46)
         }
-        appCtx.toastOnUi(R.string.restore_success)
+        if (fileFailures > 0) {
+            appCtx.toastOnUi(appCtx.getString(R.string.restore_books_partial, fileFailures))
+        } else appCtx.toastOnUi(R.string.restore_success)
         withContext(Main) {
             delay(100)
             if (!BuildConfig.DEBUG) {

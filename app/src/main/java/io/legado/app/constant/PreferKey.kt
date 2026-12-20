@@ -88,6 +88,7 @@ object PreferKey {
     const val importKeepGroup = "importKeepGroup"
     const val screenOrientation = "screenOrientation"
     const val syncBookProgress = "syncBookProgress"
+    const val backupLocalBooks = "backupLocalBooks"
     const val timedProgressSync = "timedProgressSync"
     const val progressIntervalSeconds = "progressIntervalSeconds"
     const val cronet = "Cronet"

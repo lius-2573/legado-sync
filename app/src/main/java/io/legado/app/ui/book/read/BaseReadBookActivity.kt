@@ -3,6 +3,7 @@ package io.legado.app.ui.book.read
 import android.annotation.SuppressLint
 import android.app.DatePickerDialog
 import android.content.pm.ActivityInfo
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.view.Gravity
@@ -12,12 +13,15 @@ import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.WindowInsets
 import android.view.WindowManager
 import android.widget.FrameLayout
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.appcompat.app.AlertDialog
 import androidx.core.view.isVisible
 import androidx.lifecycle.lifecycleScope
 import io.legado.app.R
 import io.legado.app.base.VMBaseActivity
 import io.legado.app.constant.AppConst.charsets
+import io.legado.app.constant.AppLog
 import io.legado.app.constant.PreferKey
 import io.legado.app.databinding.ActivityBookReadBinding
 import io.legado.app.databinding.DialogDownloadChoiceBinding
@@ -37,10 +41,7 @@ import io.legado.app.ui.book.read.config.BgTextConfigDialog
 import io.legado.app.ui.book.read.config.ClickActionConfigDialog
 import io.legado.app.ui.book.read.config.PaddingConfigDialog
 import io.legado.app.ui.book.read.config.PageKeyDialog
-import io.legado.app.ui.file.HandleFileContract
 import io.legado.app.utils.ColorUtils
-import io.legado.app.utils.FileDoc
-import io.legado.app.utils.find
 import io.legado.app.utils.getPrefString
 import io.legado.app.utils.gone
 import io.legado.app.utils.isTv
@@ -49,6 +50,7 @@ import io.legado.app.utils.navigationBarHeight
 import io.legado.app.utils.setLightStatusBar
 import io.legado.app.utils.setNavigationBarColorAuto
 import io.legado.app.utils.showDialogFragment
+import io.legado.app.utils.toastOnUi
 import io.legado.app.utils.viewbindingdelegate.viewBinding
 import io.legado.app.utils.visible
 import kotlinx.coroutines.Dispatchers.IO
@@ -72,17 +74,22 @@ abstract class BaseReadBookActivity :
                 onBottomDialogChange()
             }
         }
-    private val selectBookFolderResult = registerForActivityResult(HandleFileContract()) {
-        it.uri?.let { uri ->
-            ReadBook.book?.let { book ->
-                FileDoc.fromUri(uri, true).find(book.originName)?.let { doc ->
-                    book.bookUrl = doc.uri.toString()
-                    book.save()
-                    viewModel.loadChapterList(book)
-                } ?: ReadBook.upMsg("找不到文件")
+    private var localBookAccessDialog: AlertDialog? = null
+    private var isDismissingAccessDialogForLifecycle = false
+    private var pendingReauthBookUrl: String? = null
+
+    private val reauthorizeLocalBookDir =
+        registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+            val targetBookUrl = pendingReauthBookUrl ?: ReadBook.book?.bookUrl
+            pendingReauthBookUrl = null
+            if (targetBookUrl == null || targetBookUrl != ReadBook.book?.bookUrl) return@registerForActivityResult
+            if (uri != null) {
+                LocalBookAccessAndroid.takePersistableUriPermission(this, uri)
+                viewModel.onLocalBookDirSelected(uri)
+            } else {
+                viewModel.onLocalBookReauthCancelled(targetBookUrl)
             }
-        } ?: ReadBook.upMsg("没有权限访问")
-    }
+        }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         ReadBook.msg = null
@@ -93,11 +100,11 @@ abstract class BaseReadBookActivity :
 
     override fun onActivityCreated(savedInstanceState: Bundle?) {
         binding.navigationBar.setBackgroundColor(bottomBackground)
-        viewModel.permissionDenialLiveData.observe(this) {
-            selectBookFolderResult.launch {
-                mode = HandleFileContract.DIR_SYS
-                title = "选择书籍所在文件夹"
-            }
+        viewModel.localBookAccessIssueLiveData.observe(this) { issue ->
+            handleLocalBookAccessIssue(issue)
+        }
+        viewModel.localBookReauthorizedUrlLiveData.observe(this) { newBookUrl ->
+            onLocalBookReauthorized(newBookUrl)
         }
         if (!LocalConfig.readHelpVersionIsLast) {
             if (isTv) {
@@ -105,6 +112,102 @@ abstract class BaseReadBookActivity :
             } else {
                 showClickRegionalConfig()
             }
+        }
+    }
+
+    override fun onDestroy() {
+        dismissLocalBookAccessDialog(forLifecycle = true)
+        super.onDestroy()
+    }
+
+    protected open fun onLocalBookReauthorized(newBookUrl: String) {
+        intent?.putExtra("bookUrl", newBookUrl)
+    }
+
+    private fun handleLocalBookAccessIssue(issue: LocalBookAccessIssue) {
+        if (isFinishing || isDestroyed || ReadBook.book?.bookUrl != issue.bookUrl) return
+        if (!viewModel.reauthCoordinator.shouldAutoPrompt(issue.eventId, issue.bookUrl, issue.type)) {
+            return
+        }
+        dismissLocalBookAccessDialog(forLifecycle = true)
+        val displayFileName = issue.originName.ifBlank { issue.bookName }
+        val titleRes: Int
+        val message: String
+        val positiveRes: Int
+        when (issue.type) {
+            LocalBookAccessIssueType.PERMISSION_EXPIRED -> {
+                titleRes = R.string.local_book_perm_expired_title
+                message = if (!issue.originalDirHint.isNullOrBlank()) {
+                    getString(
+                        R.string.local_book_perm_expired_msg_with_dir,
+                        displayFileName,
+                        issue.originalDirHint
+                    )
+                } else {
+                    getString(R.string.local_book_perm_expired_msg, displayFileName)
+                }
+                positiveRes = R.string.local_book_perm_select_original_dir
+            }
+
+            LocalBookAccessIssueType.FILE_NOT_FOUND -> {
+                titleRes = R.string.local_book_perm_file_missing_title
+                message = if (!issue.originalDirHint.isNullOrBlank()) {
+                    getString(
+                        R.string.local_book_perm_file_missing_msg_with_dir,
+                        displayFileName,
+                        issue.originalDirHint
+                    )
+                } else {
+                    getString(R.string.local_book_perm_file_missing_msg, displayFileName)
+                }
+                positiveRes = R.string.local_book_perm_relocate_dir
+            }
+
+            LocalBookAccessIssueType.OTHER -> return
+        }
+
+        var actionSelected = false
+        localBookAccessDialog = alert(title = getString(titleRes), message = message) {
+            positiveButton(positiveRes) {
+                actionSelected = true
+                launchLocalBookDirPicker(issue)
+            }
+            negativeButton(R.string.dialog_cancel)
+            onDismiss {
+                localBookAccessDialog = null
+                if (!actionSelected && !isDismissingAccessDialogForLifecycle) {
+                    viewModel.onLocalBookReauthDismissed(issue.bookUrl)
+                }
+            }
+        }
+    }
+
+    private fun launchLocalBookDirPicker(issue: LocalBookAccessIssue) {
+        pendingReauthBookUrl = issue.bookUrl
+        viewModel.reauthCoordinator.onPickerLaunched(issue.bookUrl)
+        val initialUri = issue.initialDirUriString?.let {
+            kotlin.runCatching { Uri.parse(it) }.getOrNull()
+        }
+        kotlin.runCatching {
+            reauthorizeLocalBookDir.launch(initialUri)
+        }.onFailure {
+            pendingReauthBookUrl = null
+            viewModel.reauthCoordinator.onPickerLaunchFailed(issue.bookUrl)
+            AppLog.put(getString(R.string.open_sys_dir_picker_error), it)
+            toastOnUi(R.string.open_sys_dir_picker_error)
+        }
+    }
+
+    private fun dismissLocalBookAccessDialog(forLifecycle: Boolean) {
+        val dialog = localBookAccessDialog ?: return
+        isDismissingAccessDialogForLifecycle = forLifecycle
+        try {
+            if (dialog.isShowing) {
+                dialog.dismiss()
+            }
+        } finally {
+            localBookAccessDialog = null
+            isDismissingAccessDialogForLifecycle = false
         }
     }
 

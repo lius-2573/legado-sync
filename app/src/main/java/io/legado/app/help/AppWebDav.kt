@@ -19,6 +19,7 @@ import io.legado.app.model.remote.RemoteBookWebDav
 import io.legado.app.utils.*
 import io.legado.app.utils.compress.ZipUtils
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.withLock
 import splitties.init.appCtx
 import java.io.File
 import java.util.*
@@ -108,14 +109,23 @@ object AppWebDav {
     }
 
     @Throws(WebDavException::class)
-    suspend fun restoreWebDav(name: String) {
-        authorization?.let {
+    suspend fun restoreWebDav(name: String) = Backup.mutex.withLock {
+        checkNotNull(authorization) { "请先配置 WebDAV" }.let {
             val webDav = WebDav(rootWebDavUrl + name, it)
             webDav.downloadTo(Backup.zipFilePath, true)
             FileUtils.delete(Backup.backupPath)
             ZipUtils.unZipToPath(File(Backup.zipFilePath), Backup.backupPath)
             Restore.restore(Backup.backupPath)
         }
+    }
+
+    internal fun localBooksFolder(): WebDav {
+        val auth = authorization ?: error("请先配置 WebDAV")
+        val root = rootWebDavUrl
+        check(root.startsWith("https://", true)) { "本地书籍备份需要 HTTPS" }
+        check(AppConfig.backupLocalBooks && auth.username == appCtx.getPrefString(PreferKey.webDavAccount) &&
+            auth.password == appCtx.getPrefString(PreferKey.webDavPassword)) { "请重新确认 WebDAV 设置" }
+        return WebDav("${root}localBooks/", auth)
     }
 
     suspend fun hasBackUp(backUpName: String): Boolean {
@@ -149,12 +159,11 @@ object AppWebDav {
      * @param fileName 备份文件名
      */
     @Throws(Exception::class)
-    suspend fun backUpWebDav(fileName: String) {
-        if (!NetworkUtils.isAvailable()) return
-        authorization?.let {
-            val putUrl = "$rootWebDavUrl$fileName"
-            WebDav(putUrl, it).upload(Backup.zipFilePath)
-        }
+    suspend fun backUpWebDav(fileName: String): Boolean {
+        if (!NetworkUtils.isAvailable()) return false
+        val auth = authorization ?: return false
+        WebDav("$rootWebDavUrl$fileName", auth).upload(Backup.zipFilePath)
+        return true
     }
 
     /**

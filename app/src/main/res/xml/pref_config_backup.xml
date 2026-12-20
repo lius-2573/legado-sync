@@ -84,6 +84,13 @@
             android:summary="@string/select_backup_path"
             app:iconSpaceReserved="false" />
 
+        <io.legado.app.lib.prefs.SwitchPreference
+            android:key="backupLocalBooks"
+            android:defaultValue="false"
+            android:title="@string/backup_local_books"
+            android:summary="@string/backup_local_books_hint"
+            app:iconSpaceReserved="false" />
+
         <io.legado.app.lib.prefs.Preference
             android:key="web_dav_backup"
             android:title="@string/backup"

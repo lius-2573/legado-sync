@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="local_book_perm_expired_title">本地书籍访问权限已失效</string>
+    <string name="local_book_perm_expired_msg">无法读取「%1$s」，原目录访问权限已失效或被系统收回。请重新选择原目录以恢复授权，当前阅读进度已保留。</string>
+    <string name="local_book_perm_expired_msg_with_dir">无法读取「%1$s」，原目录（%2$s）的访问权限已失效或被系统收回。请重新选择原目录以恢复授权，当前阅读进度已保留。</string>
+    <string name="local_book_perm_select_original_dir">选择原目录重新授权</string>
+
+    <string name="local_book_perm_file_missing_title">找不到本地书籍文件</string>
+    <string name="local_book_perm_file_missing_msg">找不到「%1$s」，文件可能已被移动、重命名或删除。如果文件已移动到其他目录，可重新选择文件所在目录以恢复阅读，当前阅读进度已保留。</string>
+    <string name="local_book_perm_file_missing_msg_with_dir">在原目录（%2$s）中找不到「%1$s」，文件可能已被移动、重命名或删除。如果文件已移动到其他目录，可重新选择文件所在目录以恢复阅读，当前阅读进度已保留。</string>
+    <string name="local_book_perm_relocate_dir">重新选择书籍目录</string>
+
+    <string name="local_book_perm_page_expired">本地书籍访问权限已失效\n文件：%1$s\n请重新选择原目录以恢复授权（阅读进度已保留），可在菜单点击刷新重试。</string>
+    <string name="local_book_perm_page_expired_with_dir">本地书籍访问权限已失效\n原目录：%2$s\n文件：%1$s\n请重新选择原目录以恢复授权（阅读进度已保留），可在菜单点击刷新重试。</string>
+    <string name="local_book_perm_page_missing">找不到本地书籍文件\n文件：%1$s\n文件可能已被移动、重命名或删除（阅读进度已保留），可在菜单点击刷新重试。</string>
+    <string name="local_book_perm_page_missing_with_dir">找不到本地书籍文件\n原目录：%2$s\n文件：%1$s\n文件可能已被移动、重命名或删除（阅读进度已保留），可在菜单点击刷新重试。</string>
+
+    <string name="local_book_perm_cancelled">已取消重新授权，当前阅读进度已保留。可在菜单点击刷新重新选择目录。</string>
+    <string name="local_book_perm_wrong_dir">所选目录中未找到「%1$s」，请确认选择了包含该书籍的原目录。当前阅读进度已保留，可在菜单点击刷新重试。</string>
+    <string name="local_book_perm_wrong_dir_with_dir">所选目录中未找到「%1$s」，请确认选择了原目录（%2$s）。当前阅读进度已保留，可在菜单点击刷新重试。</string>
+    <string name="local_book_perm_reauth_checking">正在验证目录授权并重新打开书籍…</string>
+</resources>

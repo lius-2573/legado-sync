@@ -1,12 +1,8 @@
 package io.legado.app.ui.association
 
 import android.app.Application
-import android.net.Uri
 import androidx.lifecycle.MutableLiveData
-import com.jayway.jsonpath.JsonPath
-import io.legado.app.R
 import io.legado.app.base.BaseViewModel
-import io.legado.app.constant.AppConst
 import io.legado.app.constant.AppLog
 import io.legado.app.constant.AppPattern
 import io.legado.app.data.appDb
@@ -14,18 +10,10 @@ import io.legado.app.data.entities.BookSource
 import io.legado.app.exception.NoStackTraceException
 import io.legado.app.help.book.ContentProcessor
 import io.legado.app.help.config.AppConfig
-import io.legado.app.help.http.newCallResponseBody
-import io.legado.app.help.http.okHttpClient
-import io.legado.app.help.http.unCompress
 import io.legado.app.help.source.SourceHelp
 import io.legado.app.utils.GSON
 import io.legado.app.utils.fromJsonArray
 import io.legado.app.utils.fromJsonObject
-import io.legado.app.utils.inputStream
-import io.legado.app.utils.isAbsUrl
-import io.legado.app.utils.isJsonArray
-import io.legado.app.utils.isJsonObject
-import io.legado.app.utils.isUri
 import io.legado.app.utils.splitNotBlank
 
 
@@ -34,6 +22,9 @@ class ImportBookSourceViewModel(app: Application) : BaseViewModel(app) {
     var groupName: String? = null
     val errorLiveData = MutableLiveData<String>()
     val successLiveData = MutableLiveData<Int>()
+    val mismatchLiveData = MutableLiveData<SourceMismatchInfo>()
+
+    private var loadedSource: String? = null
 
     val allSources = arrayListOf<BookSource>()
     val checkSources = arrayListOf<BookSource?>()
@@ -128,78 +119,48 @@ class ImportBookSourceViewModel(app: Application) : BaseViewModel(app) {
     }
 
     fun importSource(text: String) {
+        if (loadedSource == text) {
+            return
+        }
+        loadedSource = text
+        allSources.clear()
+        checkSources.clear()
+        selectStatus.clear()
+        newSourceStatus.clear()
+        updateSourceStatus.clear()
         execute {
-            val mText = text.trim()
-            when {
-                mText.isJsonObject() -> {
-                    kotlin.runCatching {
-                        val json = JsonPath.parse(mText)
-                        json.read<List<String>>("$.sourceUrls")
-                    }.onSuccess { listUrl ->
-                        listUrl.forEach {
-                            importSourceUrl(it)
-                        }
-                    }.onFailure {
-                        GSON.fromJsonObject<BookSource>(mText).getOrThrow().let {
-                            if (it.bookSourceUrl.isEmpty()) {
-                                throw NoStackTraceException("不是书源")
+            when (val prepared = ImportSourceHelper.prepare(context, text, ImportSourceType.BOOK_SOURCE)) {
+                is ImportSourceHelper.PreparedSource.Mismatch -> prepared.info
+                is ImportSourceHelper.PreparedSource.Ready -> {
+                    prepared.openStream().use { input ->
+                        if (prepared.isObject) {
+                            GSON.fromJsonObject<BookSource>(input).getOrThrow().let {
+                                if (it.bookSourceUrl.isBlank()) {
+                                    throw NoStackTraceException("不是书源")
+                                }
+                                allSources.add(it)
                             }
-                            allSources.add(it)
-                        }
-                    }
-                }
-
-                mText.isJsonArray() -> GSON.fromJsonArray<BookSource>(mText).getOrThrow()
-                    .let { items ->
-                        val source = items.firstOrNull() ?: return@let
-                        if (source.bookSourceUrl.isEmpty()) {
-                            throw NoStackTraceException("不是书源")
-                        }
-                        allSources.addAll(items)
-                    }
-
-                mText.isAbsUrl() -> {
-                    importSourceUrl(mText)
-                }
-
-                mText.isUri() -> {
-                    val uri = Uri.parse(mText)
-                    uri.inputStream(context).getOrThrow().use { inputS ->
-                        GSON.fromJsonArray<BookSource>(inputS).getOrThrow().let {
-                            val source = it.firstOrNull() ?: return@let
-                            if (source.bookSourceUrl.isEmpty()) {
-                                throw NoStackTraceException("不是书源")
+                        } else {
+                            GSON.fromJsonArray<BookSource>(input).getOrThrow().let { items ->
+                                if (items.isEmpty()) return@let
+                                if (items.any { it.bookSourceUrl.isBlank() }) {
+                                    throw NoStackTraceException("不是书源")
+                                }
+                                allSources.addAll(items)
                             }
-                            allSources.addAll(it)
                         }
                     }
+                    null
                 }
-
-                else -> throw NoStackTraceException(context.getString(R.string.wrong_format))
             }
         }.onError {
             errorLiveData.postValue("ImportError:${it.localizedMessage}")
             AppLog.put("ImportError:${it.localizedMessage}", it)
-        }.onSuccess {
-            comparisonSource()
-        }
-    }
-
-    private suspend fun importSourceUrl(url: String) {
-        okHttpClient.newCallResponseBody {
-            if (url.endsWith("#requestWithoutUA")) {
-                url(url.substringBeforeLast("#requestWithoutUA"))
-                header(AppConst.UA_NAME, "null")
+        }.onSuccess { mismatch ->
+            if (mismatch != null) {
+                mismatchLiveData.postValue(mismatch)
             } else {
-                url(url)
-            }
-        }.unCompress {
-            GSON.fromJsonArray<BookSource>(it).getOrThrow().let { list ->
-                val source = list.firstOrNull() ?: return@let
-                if (source.bookSourceUrl.isEmpty()) {
-                    throw NoStackTraceException("不是书源")
-                }
-                allSources.addAll(list)
+                comparisonSource()
             }
         }
     }

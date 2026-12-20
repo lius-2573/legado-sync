@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="local_book_perm_expired_title">Local book permission expired</string>
+    <string name="local_book_perm_expired_msg">Cannot read \"%1$s\" because permission to its folder has expired or been revoked. Please select the original folder to re-authorize. Your reading progress has been preserved.</string>
+    <string name="local_book_perm_expired_msg_with_dir">Cannot read \"%1$s\" because permission to the original folder (%2$s) has expired or been revoked. Please select the original folder to re-authorize. Your reading progress has been preserved.</string>
+    <string name="local_book_perm_select_original_dir">Select original folder</string>
+
+    <string name="local_book_perm_file_missing_title">Local book file not found</string>
+    <string name="local_book_perm_file_missing_msg">Cannot find \"%1$s\". The file may have been moved, renamed, or deleted. If you moved it, you can select its folder to re-link it. Your reading progress has been preserved.</string>
+    <string name="local_book_perm_file_missing_msg_with_dir">Cannot find \"%1$s\" in the original folder (%2$s). The file may have been moved, renamed, or deleted. If you moved it, you can select its folder to re-link it. Your reading progress has been preserved.</string>
+    <string name="local_book_perm_relocate_dir">Select book folder</string>
+
+    <string name="local_book_perm_page_expired">Local book permission expired\nFile: %1$s\nPlease select the original folder to re-authorize (reading progress preserved). Tap Refresh in menu to retry.</string>
+    <string name="local_book_perm_page_expired_with_dir">Local book permission expired\nOriginal folder: %2$s\nFile: %1$s\nPlease select the original folder to re-authorize (reading progress preserved). Tap Refresh in menu to retry.</string>
+    <string name="local_book_perm_page_missing">Local book file not found\nFile: %1$s\nThe file may have been moved, renamed, or deleted (reading progress preserved). Tap Refresh in menu to retry.</string>
+    <string name="local_book_perm_page_missing_with_dir">Local book file not found\nOriginal folder: %2$s\nFile: %1$s\nThe file may have been moved, renamed, or deleted (reading progress preserved). Tap Refresh in menu to retry.</string>
+
+    <string name="local_book_perm_cancelled">Re-authorization cancelled. Your reading progress has been preserved. Tap Refresh in menu to try again.</string>
+    <string name="local_book_perm_wrong_dir">\"%1$s\" was not found in the selected folder. Please choose the original folder containing this book. Your reading progress has been preserved.</string>
+    <string name="local_book_perm_wrong_dir_with_dir">\"%1$s\" was not found in the selected folder. Please choose the original folder (%2$s). Your reading progress has been preserved.</string>
+    <string name="local_book_perm_reauth_checking">Verifying folder authorization and reopening book…</string>
+</resources>

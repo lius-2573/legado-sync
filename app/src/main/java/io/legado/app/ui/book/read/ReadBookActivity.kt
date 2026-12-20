@@ -348,6 +348,8 @@ class ReadBookActivity : BaseReadBookActivity(),
         if (!BuildConfig.DEBUG) {
             if (!AppConfig.timedProgressSync) ReadBook.uploadProgress()
             Backup.autoBack(this)
+        } else if (AppConfig.backupLocalBooks) {
+            Backup.autoBack(applicationContext)
         }
     }
 
@@ -448,7 +450,11 @@ class ReadBookActivity : BaseReadBookActivity(),
             R.id.menu_refresh,
             R.id.menu_refresh_dur -> {
                 if (ReadBook.bookSource == null) {
-                    upContent()
+                    if (viewModel.hasPendingLocalBookAccessIssue()) {
+                        viewModel.retryCurrentLocalBook(manual = true)
+                    } else {
+                        upContent()
+                    }
                 } else {
                     ReadBook.book?.let {
                         ReadBook.curTextChapter = null
@@ -485,6 +491,10 @@ class ReadBookActivity : BaseReadBookActivity(),
             R.id.menu_simulated_reading -> showSimulatedReading()
             R.id.menu_edit_content -> showDialogFragment(ContentEditDialog())
             R.id.menu_update_toc -> ReadBook.book?.let {
+                if (it.isLocal && viewModel.hasPendingLocalBookAccessIssue()) {
+                    viewModel.retryCurrentLocalBook(manual = true)
+                    return@let
+                }
                 if (it.isEpub) {
                     BookHelp.clearCache(it)
                     EpubFile.clear()

@@ -83,7 +83,7 @@ class BackupConfigFragment : PreferenceFragment(),
                 Coroutine.async {
                     Backup.backup(appCtx, uri.toString())
                 }.onSuccess {
-                    appCtx.toastOnUi(R.string.backup_success)
+                    appCtx.toastOnUi(it)
                 }.onError {
                     AppLog.put("备份出错\n${it.localizedMessage}", it)
                     appCtx.toastOnUi(getString(R.string.backup_fail, it.localizedMessage))
@@ -94,7 +94,7 @@ class BackupConfigFragment : PreferenceFragment(),
                     Coroutine.async {
                         Backup.backup(appCtx, path)
                     }.onSuccess {
-                        appCtx.toastOnUi(R.string.backup_success)
+                        appCtx.toastOnUi(it)
                     }.onError {
                         AppLog.put("备份出错\n${it.localizedMessage}", it)
                         appCtx.toastOnUi(getString(R.string.backup_fail, it.localizedMessage))
@@ -314,7 +314,7 @@ class BackupConfigFragment : PreferenceFragment(),
                         backupJob = coroutineContext[Job]
                         Backup.backup(requireContext(), backupPath)
                     }.onSuccess {
-                        appCtx.toastOnUi(R.string.backup_success)
+                        appCtx.toastOnUi(it)
                     }.onError {
                         AppLog.put("备份出错\n${it.localizedMessage}", it)
                         appCtx.toastOnUi(
@@ -350,7 +350,7 @@ class BackupConfigFragment : PreferenceFragment(),
                     AppConfig.backupPath = path
                     Backup.backup(requireContext(), path)
                 }.onSuccess {
-                    appCtx.toastOnUi(R.string.backup_success)
+                    appCtx.toastOnUi(it)
                 }.onError {
                     AppLog.put("备份出错\n${it.localizedMessage}", it)
                     appCtx.toastOnUi(appCtx.getString(R.string.backup_fail, it.localizedMessage))

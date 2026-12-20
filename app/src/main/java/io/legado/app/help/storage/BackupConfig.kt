@@ -44,6 +44,8 @@ object BackupConfig {
         PreferKey.defaultCoverDark,
         PreferKey.backupPath,
         PreferKey.defaultBookTreeUri,
+        "importBookPath",
+        PreferKey.backupLocalBooks,
         PreferKey.webDavDeviceName,
         PreferKey.launcherIcon,
         PreferKey.bitmapCacheSize,
