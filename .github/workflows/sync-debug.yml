@@ -114,6 +114,20 @@ jobs:
         with:
           name: unsigned-ci-input-do-not-install
           path: unsigned
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Check signing tools and unsigned input
+        run: |
+          set -euo pipefail
+          test -s "unsigned/Legado-Sync-3.25.$N.apk" || { echo '::error::Unsigned input APK not found'; exit 1; }
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          if [[ ! -x "$tools/apksigner" ]]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'build-tools;35.0.0'
+          fi
+          "$tools/apksigner" version
+          echo "APK_SIGNER=$tools/apksigner" >> "$GITHUB_ENV"
       - name: Sign with fixed certificate and verify APK
         id: sign
         env:
@@ -126,22 +140,53 @@ jobs:
             exit 0
           fi
           python3 - <<'PY'
-          import base64, json, os, pathlib, re, subprocess, tempfile
-          cfg = json.loads(os.environ.pop('SIGNING'))
+          import base64, hashlib, json, os, pathlib, re, subprocess, tempfile
+          def fail(message):
+              print('::error::' + message, flush=True)
+              raise SystemExit(1)
+          try:
+              cfg = json.loads(os.environ.pop('SIGNING').strip().lstrip('\ufeff'))
+          except ValueError:
+              fail('Signing configuration is not a JSON object. Check the Secret format.')
+          required = ('sha256', 'keystore', 'alias', 'password')
+          if not isinstance(cfg, dict) or not all(isinstance(cfg.get(k), str) and cfg[k] for k in required):
+              fail('Expected nonempty sha256, keystore, alias and password strings in LEGADO_SYNC_SIGNING.')
           expected = cfg['sha256'].replace(':','').lower().strip()
-          assert re.fullmatch('[a-f0-9]{64}', expected)
+          if not re.fullmatch('[a-f0-9]{64}', expected): fail('Invalid certificate SHA-256 fingerprint format.')
+          try:
+              data = base64.b64decode(''.join(cfg['keystore'].split()), validate=True)
+          except ValueError:
+              fail('Invalid Base64 in the keystore field.')
           apk = 'Legado-Sync-3.25.' + os.environ['N'] + '.apk'
-          tools = pathlib.Path(os.environ['ANDROID_HOME']) / 'build-tools'
-          latest = max((d for d in tools.iterdir() if re.fullmatch(r'\d+\.\d+\.\d+',d.name)), key=lambda d: tuple(map(int,d.name.split('.'))))
-          signer = str(latest / 'apksigner')
+          signer = os.environ['APK_SIGNER']
+          # Never print subprocess output or command arguments containing signing metadata.
+          def checked(stage, args, env=None):
+              result = subprocess.run(args, capture_output=True, env=env)
+              if result.returncode:
+                  output = (result.stderr + result.stdout).lower()
+                  reasons = [(b'incorrect', 'incorrect password or store format'),
+                             (b'does not exist', 'alias or file not found'),
+                             (b'cannot recover key', 'key password rejected'),
+                             (b'badpadding', 'key password rejected'),
+                             (b'invalid keystore', 'invalid keystore format'),
+                             (b'unsupportedclassversion', 'Java runtime mismatch'),
+                             (b'cannot determine min', 'cannot determine min SDK'),
+                             (b'does not verify', 'APK signature rejected')]
+                  reason = next((msg for key,msg in reasons if key in output), 'tool exit '+str(result.returncode))
+                  fail(stage + ': ' + reason)
+              print(stage + ': OK', flush=True)
+              return result.stdout
           with tempfile.TemporaryDirectory() as directory:
               store = pathlib.Path(directory) / 'store'
-              store.write_bytes(base64.b64decode(cfg['keystore'], validate=True))
+              store.write_bytes(data)
               env = dict(os.environ, STORE_PASS=cfg['password'], KEY_PASS=cfg.get('keyPassword',cfg['password']))
-              subprocess.run([signer,'sign','--ks',str(store),'--ks-key-alias',cfg['alias'],'--ks-pass','env:STORE_PASS','--key-pass','env:KEY_PASS','--out',apk,'unsigned/'+apk],check=True,env=env)
-          report = subprocess.check_output([signer,'verify','--print-certs',apk],text=True)
-          certs = re.findall(r'^Signer #\d+ certificate SHA-256 digest: ([0-9a-fA-F]+)$',report,re.M)
-          if [c.lower() for c in certs] != [expected]: raise SystemExit('Unexpected APK signing certificate')
+              cert = checked('Load signing certificate', ['keytool','-exportcert','-keystore',str(store),'-alias',cfg['alias'],'-storepass:env','STORE_PASS'],env)
+              if hashlib.sha256(cert).hexdigest() != expected: fail('Configured certificate fingerprint does not match the keystore.')
+              checked('Sign APK', [signer,'sign','--ks',str(store),'--ks-key-alias',cfg['alias'],'--ks-pass','env:STORE_PASS','--key-pass','env:KEY_PASS','--out',apk,'unsigned/'+apk],env)
+          report = checked('Verify signed APK', [signer,'verify','--print-certs',apk]).decode(errors='replace')
+          certs = re.findall(r'^Signer #\d+ certificate SHA-256 digest:\s*([0-9a-fA-F]{64})\s*$',report,re.M)
+          if not certs: fail('No signer fingerprint found in apksigner output.')
+          if [c.lower() for c in certs] != [expected]: fail('Unexpected APK signing certificate. Release blocked.')
           pathlib.Path('signing-cert.sha256').write_text(expected+'\n')
           PY
           sha256sum "Legado-Sync-3.25.$N.apk" > "Legado-Sync-3.25.$N.apk.sha256"
