@@ -129,11 +129,7 @@ class ImportRssSourceViewModel(app: Application) : BaseViewModel(app) {
             errorLiveData.postValue("ImportError:${it.localizedMessage}")
             AppLog.put("ImportError:${it.localizedMessage}", it)
         }.onSuccess { mismatch ->
-            if (mismatch != null) {
-                mismatchLiveData.postValue(mismatch)
-            } else {
-                comparisonSource()
-            }
+            mismatch?.let { mismatchLiveData.postValue(it) } ?: comparisonSource()
         }
     }
 
