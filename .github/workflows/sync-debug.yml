@@ -36,7 +36,21 @@ jobs:
           persist-credentials: false
       - name: Compile distribution and run unit tests
         working-directory: sync
-        run: ./gradlew -PsyncDistribution :app:assembleAppDebug :app:testAppDebugUnitTest --stacktrace
+        run: |
+          set -eo pipefail
+          ./gradlew -PsyncDistribution :app:assembleAppDebug :app:testAppDebugUnitTest --console=plain 2>&1 | tee "$RUNNER_TEMP/build.log"
+      - name: Annotate compiler and test failures
+        if: failure()
+        run: |
+          python3 - <<'PY'
+          import os, pathlib, re
+          log = pathlib.Path(os.environ['RUNNER_TEMP']) / 'build.log'
+          if log.exists():
+              lines = log.read_text(errors='replace').splitlines()
+              errors = [l for l in lines if re.search(r'^e: |error: | FAILED$|^Execution failed|^> [^T]|Exception: ', l)]
+              for line in (errors or lines[-8:])[:10]:
+                  print('::error::' + line[:600].replace('%','%25'))
+          PY
       - name: Verify package, version and non-debuggable manifest
         id: verify
         working-directory: sync
