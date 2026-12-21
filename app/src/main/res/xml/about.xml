@@ -17,7 +17,17 @@
 
     <io.legado.app.lib.prefs.Preference
         android:key="check_update"
+        android:summary="@string/sync_update_check_summary"
         android:title="@string/check_update"
+        app:allowDividerAbove="false"
+        app:allowDividerBelow="false"
+        app:iconSpaceReserved="false" />
+
+    <io.legado.app.lib.prefs.SwitchPreference
+        android:defaultValue="true"
+        android:key="sync_auto_check_update"
+        android:summary="@string/sync_update_auto_check_summary"
+        android:title="@string/sync_update_auto_check_title"
         app:allowDividerAbove="false"
         app:allowDividerBelow="false"
         app:iconSpaceReserved="false" />

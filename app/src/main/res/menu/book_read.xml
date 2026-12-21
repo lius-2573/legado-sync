@@ -66,6 +66,12 @@
         app:showAsAction="never" />
 
     <item
+        android:id="@+id/menu_progress_history"
+        android:title="@string/sync_progress_history"
+        android:visible="false"
+        app:showAsAction="never" />
+
+    <item
         android:id="@+id/menu_reverse_content"
         android:title="@string/reverse_content"
         app:showAsAction="never" />

@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="sync_update_check_summary">Check official releases from github.com/lius-2573/legado-sync</string>
+    <string name="sync_update_auto_check_title">Check for updates on startup</string>
+    <string name="sync_update_auto_check_summary">Prompt when a newer Legado Sync release is available at app launch</string>
+
+    <string name="sync_update_version_summary">Current: %1$s (%2$d) → New: %3$s (%4$d)</string>
+    <string name="sync_update_repo_hint">Source: github.com/lius-2573/legado-sync (%1$s)</string>
+    <string name="sync_update_no_release_notes">No release notes provided.</string>
+
+    <string name="sync_update_action_download">Download &amp; Install</string>
+    <string name="sync_update_action_retry">Retry</string>
+    <string name="sync_update_action_later">Later</string>
+    <string name="sync_update_action_cancel">Cancel</string>
+    <string name="sync_update_action_ignore">Ignore version</string>
+    <string name="sync_update_action_open_settings">Open Settings</string>
+    <string name="sync_update_action_install">Install Now</string>
+
+    <string name="sync_update_already_latest">Already up to date</string>
+    <string name="sync_update_status_fetching_checksum">Fetching SHA-256 checksum…</string>
+    <string name="sync_update_status_downloading">Downloading APK… %1$d%% (%2$s / %3$s)</string>
+    <string name="sync_update_status_downloading_unknown">Downloading APK… %1$s</string>
+    <string name="sync_update_status_verifying">Verifying SHA-256, package, signature, and version…</string>
+    <string name="sync_update_status_launching_installer">Verified. Opening system installer…</string>
+    <string name="sync_update_status_cancelled">Update download cancelled.</string>
+
+    <string name="sync_update_unknown_sources_title">Allow App Installs</string>
+    <string name="sync_update_unknown_sources_message">Android requires permission to install unknown apps from Legado Sync before opening the system installer. Enable it in Settings and return to continue.</string>
+    <string name="sync_update_unknown_sources_needed">Permission to install unknown apps is required. Grant it in Settings to continue.</string>
+    <string name="sync_update_unknown_sources_denied">Install permission was not granted. Grant permission and tap Install Now to retry.</string>
+
+    <string name="sync_update_error_unknown">Update failed</string>
+    <string name="sync_update_error_network">Network error: %1$s</string>
+    <string name="sync_update_error_http">GitHub request failed (HTTP %1$d)</string>
+    <string name="sync_update_error_rate_limited">GitHub API rate limit reached (HTTP %1$d). Please try again later.</string>
+    <string name="sync_update_error_release_not_found">No official release found in repository.</string>
+    <string name="sync_update_error_empty_response">Empty response from GitHub.</string>
+    <string name="sync_update_error_invalid_release">Invalid release metadata or tag format.</string>
+    <string name="sync_update_error_missing_asset">Release is missing the required APK or SHA-256 checksum file.</string>
+    <string name="sync_update_error_untrusted_url">Blocked untrusted or non-HTTPS download URL.</string>
+    <string name="sync_update_error_too_many_redirects">Too many redirects while downloading update.</string>
+    <string name="sync_update_error_file_too_large">Update package exceeds allowed size limit.</string>
+    <string name="sync_update_error_storage">Unable to write update package to app cache.</string>
+    <string name="sync_update_error_file_missing">Verified APK file is no longer available. Please download again.</string>
+    <string name="sync_update_error_invalid_sha256">Invalid or mismatched SHA-256 checksum file.</string>
+    <string name="sync_update_error_sha256_mismatch">SHA-256 verification failed. The downloaded APK was deleted.</string>
+    <string name="sync_update_error_corrupt_apk">Unable to parse downloaded APK. The file was deleted.</string>
+    <string name="sync_update_error_package_mismatch">APK package name does not match this app. The file was deleted.</string>
+    <string name="sync_update_error_signature_mismatch">APK signing certificate does not match the installed app. The file was deleted.</string>
+    <string name="sync_update_error_version_not_incremented">APK version code is not newer than the installed version or does not match the release tag. The file was deleted.</string>
+    <string name="sync_update_error_no_installer">No system package installer available on this device.</string>
+    <string name="sync_update_error_launch_installer">Failed to open system installer: %1$s</string>
+</resources>

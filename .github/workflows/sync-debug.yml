@@ -1,4 +1,4 @@
-name: Sync 3.25 Debug
+name: Sync 3.25 Build and Release
 
 on:
   push:
@@ -11,9 +11,10 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
+    outputs:
+      number: ${{ steps.verify.outputs.number }}
     steps:
-      - name: Check out exact upstream baseline
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
         with:
           ref: bcd6837abb4c33efe1b6b5b2126e7056c24b4199
           path: baseline
@@ -27,25 +28,99 @@ jobs:
       - name: Build unmodified baseline appDebug
         working-directory: baseline
         run: ./gradlew :app:assembleAppDebug --stacktrace
-
-      - name: Check out sync revision
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
         with:
           ref: ${{ github.sha }}
           path: sync
           fetch-depth: 0
           persist-credentials: false
-      - name: Build sync appDebug and run unit tests
+      - name: Compile distribution and run unit tests
         working-directory: sync
-        run: ./gradlew :app:assembleAppDebug :app:testAppDebugUnitTest --stacktrace
-      - name: Verify sync APK application ID
+        run: ./gradlew -PsyncDistribution :app:assembleAppDebug :app:testAppDebugUnitTest --stacktrace
+      - name: Verify package, version and non-debuggable manifest
+        id: verify
         working-directory: sync
         run: |
-          id=$("$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer" manifest application-id app/build/outputs/apk/app/debug/*.apk)
-          echo "Application ID: $id"
-          test "$id" = io.legado.app.sync.debug
+          set -euo pipefail
+          base=bcd6837abb4c33efe1b6b5b2126e7056c24b4199
+          git merge-base --is-ancestor "$base" HEAD
+          n=$(git rev-list --count "$base..HEAD")
+          apk="app/build/outputs/apk/app/debug/Legado-Sync-3.25.$n.apk"
+          analyzer="$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer"
+          test "$("$analyzer" manifest application-id "$apk")" = io.legado.app.sync.debug
+          test "$("$analyzer" manifest version-code "$apk")" = "$((20000+n))"
+          test "$("$analyzer" manifest version-name "$apk")" = "3.25-Sync.$n"
+          test "$("$analyzer" manifest debuggable "$apk")" = false
+          echo "number=$n" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v4
         with:
-          name: legado-sync-appDebug
+          name: unsigned-ci-input-do-not-install
           path: sync/app/build/outputs/apk/app/debug/*.apk
+          retention-days: 1
           if-no-files-found: error
+
+  publish:
+    needs: build
+    if: github.repository == 'lius-2573/legado-sync' && github.ref == 'refs/heads/sync-3.25'
+    runs-on: ubuntu-latest
+    concurrency: sync-3.25-release
+    permissions:
+      contents: write
+    env:
+      N: ${{ needs.build.outputs.number }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: unsigned-ci-input-do-not-install
+          path: unsigned
+      - name: Sign with fixed certificate and verify APK
+        id: sign
+        env:
+          SIGNING: ${{ secrets.LEGADO_SYNC_SIGNING }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$SIGNING" ]]; then
+            echo '::warning::LEGADO_SYNC_SIGNING is missing. No installable APK or release was published.'
+            echo 'Build and tests only. Set LEGADO_SYNC_SIGNING and re-run all jobs.' >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          python3 - <<'PY'
+          import base64, json, os, pathlib, re, subprocess, tempfile
+          cfg = json.loads(os.environ.pop('SIGNING'))
+          expected = cfg['sha256'].replace(':','').lower().strip()
+          assert re.fullmatch('[a-f0-9]{64}', expected)
+          apk = 'Legado-Sync-3.25.' + os.environ['N'] + '.apk'
+          tools = pathlib.Path(os.environ['ANDROID_HOME']) / 'build-tools'
+          latest = max((d for d in tools.iterdir() if re.fullmatch(r'\d+\.\d+\.\d+',d.name)), key=lambda d: tuple(map(int,d.name.split('.'))))
+          signer = str(latest / 'apksigner')
+          with tempfile.TemporaryDirectory() as directory:
+              store = pathlib.Path(directory) / 'store'
+              store.write_bytes(base64.b64decode(cfg['keystore'], validate=True))
+              env = dict(os.environ, STORE_PASS=cfg['password'], KEY_PASS=cfg.get('keyPassword',cfg['password']))
+              subprocess.run([signer,'sign','--ks',str(store),'--ks-key-alias',cfg['alias'],'--ks-pass','env:STORE_PASS','--key-pass','env:KEY_PASS','--out',apk,'unsigned/'+apk],check=True,env=env)
+          report = subprocess.check_output([signer,'verify','--print-certs',apk],text=True)
+          certs = re.findall(r'^Signer #\d+ certificate SHA-256 digest: ([0-9a-fA-F]+)$',report,re.M)
+          if [c.lower() for c in certs] != [expected]: raise SystemExit('Unexpected APK signing certificate')
+          pathlib.Path('signing-cert.sha256').write_text(expected+'\n')
+          PY
+          sha256sum "Legado-Sync-3.25.$N.apk" > "Legado-Sync-3.25.$N.apk.sha256"
+          echo 'ready=true' >> "$GITHUB_OUTPUT"
+      - name: Publish newer signed builds only
+        if: steps.sign.outputs.ready == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="sync-3.25.$N"
+          apk="Legado-Sync-3.25.$N.apk"
+          head=$(gh api "repos/$GH_REPO/commits/sync-3.25" --jq .sha)
+          [[ "$head" == "$GITHUB_SHA" ]] || { echo 'Superseded revision'; exit 0; }
+          previous=$(gh api "repos/$GH_REPO/releases?per_page=100" --jq '[.[] | select(.draft == false and .prerelease == false) | .tag_name | select(test("^sync-3[.]25[.][0-9]+$"))] | first // ""')
+          if [[ -n "$previous" ]]; then
+            gh release download "$previous" -p signing-cert.sha256 -D previous
+            cmp previous/signing-cert.sha256 signing-cert.sha256
+            [[ "$previous" != "$tag" ]] || exit 0
+            (( N > ${previous##*.} )) || { echo 'Non-increasing version'; exit 1; }
+          fi
+          gh release create "$tag" "$apk" "$apk.sha256" signing-cert.sha256 --target "$GITHUB_SHA" --latest --title "阅读同步版 3.25-Sync.$N" --notes "阅读同步版 · Android · $GITHUB_SHA"

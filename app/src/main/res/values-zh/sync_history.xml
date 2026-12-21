@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="sync_progress_history">进度历史</string>
+    <string name="sync_history_empty">暂无进度历史记录</string>
+    <string name="sync_history_load_failed">读取进度历史失败</string>
+    <string name="sync_history_restore_title">恢复阅读进度</string>
+    <string name="sync_history_restore_message">确定将《%1$s》恢复到此进度吗？\n\n%2$s</string>
+    <string name="sync_history_restore_action">恢复</string>
+    <string name="sync_history_restore_failed">恢复阅读进度失败</string>
+    <string name="sync_history_item_format">第 %1$d 章  %2$s\n%3$s · 位置 %4$d</string>
+    <string name="sync_history_detail_format">第 %1$d 章  %2$s\n时间：%3$s\n位置：%4$d</string>
+    <string name="sync_history_untitled">无标题</string>
+    <string name="sync_history_unknown_time">未知时间</string>
+    <string name="sync_conflict_title">同步进度异常</string>
+    <string name="sync_conflict_message">《%1$s》检测到进度异常回退或冲突，请选择处理方式：\n\n本机进度\n%2$s\n\n云端进度\n%3$s</string>
+    <string name="sync_conflict_keep_local">保留本机</string>
+    <string name="sync_conflict_use_cloud">采用云端</string>
+    <string name="sync_conflict_later">稍后</string>
+    <string name="sync_conflict_resolve_failed">处理进度冲突失败</string>
+</resources>

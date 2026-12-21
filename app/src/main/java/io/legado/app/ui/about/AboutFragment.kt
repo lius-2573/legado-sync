@@ -11,7 +11,8 @@ import androidx.preference.PreferenceFragmentCompat
 import io.legado.app.R
 import io.legado.app.constant.AppConst.appInfo
 import io.legado.app.constant.AppLog
-import io.legado.app.help.update.AppUpdate
+import io.legado.app.help.update.AppUpdateGitHub
+import io.legado.app.help.update.SyncUpdatePrefs
 import io.legado.app.help.CrashHandler
 import io.legado.app.help.config.AppConfig
 import io.legado.app.help.coroutine.Coroutine
@@ -44,7 +45,9 @@ class AboutFragment : PreferenceFragmentCompat() {
     override fun onCreatePreferences(savedInstanceState: Bundle?, rootKey: String?) {
         addPreferencesFromResource(R.xml.about)
         findPreference<Preference>("update_log")?.summary =
-            "${getString(R.string.version)} ${appInfo.versionName}"
+            "${getString(R.string.version)} ${appInfo.versionName} (${appInfo.versionCode})"
+        findPreference<Preference>("check_update")?.summary =
+            getString(R.string.sync_update_check_summary)
     }
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
@@ -87,18 +90,22 @@ class AboutFragment : PreferenceFragmentCompat() {
      */
     private fun checkUpdate() {
         waitDialog.show()
-        AppUpdate.gitHubUpdate?.run {
-            check(lifecycleScope)
-                .onSuccess {
-                    showDialogFragment(
-                        UpdateDialog(it)
-                    )
-                }.onError {
-                    appCtx.toastOnUi("${getString(R.string.check_update)}\n${it.localizedMessage}")
-                }.onFinally {
-                    waitDialog.dismiss()
+        AppUpdateGitHub.check(lifecycleScope)
+            .onSuccess {
+                context?.let { ctx ->
+                    SyncUpdatePrefs.clearIgnoredVersion(ctx)
                 }
-        }
+                showDialogFragment(
+                    UpdateDialog(it, fromStartup = false)
+                )
+            }.onError {
+                val detail = it.localizedMessage
+                    ?: it.message
+                    ?: getString(R.string.sync_update_error_unknown)
+                appCtx.toastOnUi("${getString(R.string.check_update)}\n$detail")
+            }.onFinally {
+                runCatching { waitDialog.dismiss() }
+            }
     }
 
 

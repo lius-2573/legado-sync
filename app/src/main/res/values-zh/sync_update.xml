@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="sync_update_check_summary">从 github.com/lius-2573/legado-sync 检查正式发布版本</string>
+    <string name="sync_update_auto_check_title">启动时检查更新</string>
+    <string name="sync_update_auto_check_summary">应用启动时检测到 Legado Sync 新版本则弹出更新提示</string>
+
+    <string name="sync_update_version_summary">当前：%1$s (%2$d) → 新版：%3$s (%4$d)</string>
+    <string name="sync_update_repo_hint">来源：github.com/lius-2573/legado-sync（%1$s）</string>
+    <string name="sync_update_no_release_notes">此版本未提供更新说明。</string>
+
+    <string name="sync_update_action_download">下载并安装</string>
+    <string name="sync_update_action_retry">重试</string>
+    <string name="sync_update_action_later">稍后</string>
+    <string name="sync_update_action_cancel">取消</string>
+    <string name="sync_update_action_ignore">忽略此版本</string>
+    <string name="sync_update_action_open_settings">前往授权</string>
+    <string name="sync_update_action_install">立即安装</string>
+
+    <string name="sync_update_already_latest">已是最新版本</string>
+    <string name="sync_update_status_fetching_checksum">正在获取 SHA-256 校验文件…</string>
+    <string name="sync_update_status_downloading">正在下载安装包… %1$d%%（%2$s / %3$s）</string>
+    <string name="sync_update_status_downloading_unknown">正在下载安装包… %1$s</string>
+    <string name="sync_update_status_verifying">正在校验 SHA-256、包名、签名证书与版本号…</string>
+    <string name="sync_update_status_launching_installer">校验通过，正在调起系统安装确认…</string>
+    <string name="sync_update_status_cancelled">已取消下载更新。</string>
+
+    <string name="sync_update_unknown_sources_title">需要允许安装未知应用</string>
+    <string name="sync_update_unknown_sources_message">Android 系统要求先允许本应用安装未知应用，才能调起系统安装确认界面。请在设置中开启后返回继续安装。</string>
+    <string name="sync_update_unknown_sources_needed">尚未授予安装未知应用权限，请在系统设置中授权后继续。</string>
+    <string name="sync_update_unknown_sources_denied">未授予安装权限，请授权后点击“立即安装”重试。</string>
+
+    <string name="sync_update_error_unknown">更新失败</string>
+    <string name="sync_update_error_network">网络错误：%1$s</string>
+    <string name="sync_update_error_http">请求 GitHub 失败（HTTP %1$d）</string>
+    <string name="sync_update_error_rate_limited">GitHub API 请求受限（HTTP %1$d），请稍后再试。</string>
+    <string name="sync_update_error_release_not_found">仓库中暂无可用的正式发布版本。</string>
+    <string name="sync_update_error_empty_response">GitHub 返回内容为空。</string>
+    <string name="sync_update_error_invalid_release">发布版本信息或标签格式不符合规范。</string>
+    <string name="sync_update_error_missing_asset">发布版本缺少对应的 APK 或 SHA-256 校验文件。</string>
+    <string name="sync_update_error_untrusted_url">已拦截不受信任或非 HTTPS 的下载地址。</string>
+    <string name="sync_update_error_too_many_redirects">下载更新时重定向次数过多。</string>
+    <string name="sync_update_error_file_too_large">安装包大小超过安全限制。</string>
+    <string name="sync_update_error_storage">无法将更新包写入应用缓存目录。</string>
+    <string name="sync_update_error_file_missing">已校验的安装包不存在，请重新下载。</string>
+    <string name="sync_update_error_invalid_sha256">SHA-256 校验文件格式无效或文件名不匹配。</string>
+    <string name="sync_update_error_sha256_mismatch">SHA-256 校验失败，已删除异常安装包。</string>
+    <string name="sync_update_error_corrupt_apk">无法解析下载的安装包，已删除异常文件。</string>
+    <string name="sync_update_error_package_mismatch">安装包包名与当前应用不一致，已删除异常文件。</string>
+    <string name="sync_update_error_signature_mismatch">安装包签名证书与本机已安装版本不一致，已删除异常文件。</string>
+    <string name="sync_update_error_version_not_incremented">安装包版本号未递增或与发布标签不一致，已删除异常文件。</string>
+    <string name="sync_update_error_no_installer">当前设备未找到可用的系统安装程序。</string>
+    <string name="sync_update_error_launch_installer">调起系统安装失败：%1$s</string>
+</resources>

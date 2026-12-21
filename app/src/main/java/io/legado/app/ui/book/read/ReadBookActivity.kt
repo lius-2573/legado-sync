@@ -216,6 +216,9 @@ class ReadBookActivity : BaseReadBookActivity(),
     private val popupAction: PopupAction by lazy {
         PopupAction(this)
     }
+    private val progressSyncHelper by lazy {
+        ReadProgressSyncHelper(this)
+    }
     override val isInitFinish: Boolean get() = viewModel.isInitFinish
     override val isScroll: Boolean get() = binding.readView.isScroll
     private val isAutoPage get() = binding.readView.isAutoPage
@@ -258,6 +261,7 @@ class ReadBookActivity : BaseReadBookActivity(),
         window.setBackgroundDrawable(null)
         upScreenTimeOut()
         ReadBook.register(this)
+        progressSyncHelper.attach()
         onBackPressedDispatcher.addCallback(this) {
             if (isShowingSearchResult) {
                 exitSearchMenu()
@@ -295,6 +299,7 @@ class ReadBookActivity : BaseReadBookActivity(),
 
     override fun onNewIntent(intent: Intent?) {
         super.onNewIntent(intent)
+        progressSyncHelper.onBookChanging()
         if (!ReadBook.inBookshelf) {
             viewModel.removeFromBookshelf(null)
         }
@@ -319,6 +324,7 @@ class ReadBookActivity : BaseReadBookActivity(),
     override fun onResume() {
         super.onResume()
         ProgressSync.resume(bookChanged)
+        progressSyncHelper.onResume(bookChanged)
         ReadBook.readStartTime = System.currentTimeMillis()
         if (bookChanged) {
             bookChanged = false
@@ -382,6 +388,7 @@ class ReadBookActivity : BaseReadBookActivity(),
     override fun onMenuOpened(featureId: Int, menu: Menu): Boolean {
         menu.findItem(R.id.menu_same_title_removed)?.isChecked =
             ReadBook.curTextChapter?.sameTitleRemoved == true
+        progressSyncHelper.updateMenu(menu)
         return super.onMenuOpened(featureId, menu)
     }
 
@@ -413,13 +420,11 @@ class ReadBookActivity : BaseReadBookActivity(),
                 }
             }
         }
+        progressSyncHelper.updateMenu(menu)
         lifecycleScope.launch {
-            if (AppConfig.timedProgressSync) {
-                menu.findItem(R.id.menu_get_progress)?.setTitle(R.string.sync_book_progress_t)
-            }
-            menu.findItem(R.id.menu_get_progress)?.isVisible = withContext(IO) {
-                AppWebDav.isOk
-            }
+            val hasConflict = progressSyncHelper.hasMatchingConflict(book)
+            menu.findItem(R.id.menu_get_progress)?.isVisible =
+                hasConflict || withContext(IO) { AppWebDav.isOk }
         }
     }
 
@@ -566,10 +571,14 @@ class ReadBookActivity : BaseReadBookActivity(),
             }
 
             R.id.menu_get_progress -> ReadBook.book?.let {
-                viewModel.syncBookProgress(it) { progress ->
-                    sureSyncProgress(progress)
+                if (!progressSyncHelper.onSyncMenuClick(it)) {
+                    viewModel.syncBookProgress(it) { progress ->
+                        sureSyncProgress(progress)
+                    }
                 }
             }
+
+            R.id.menu_progress_history -> progressSyncHelper.openHistory()
 
             R.id.menu_same_title_removed -> {
                 ReadBook.book?.let {
@@ -946,6 +955,7 @@ class ReadBookActivity : BaseReadBookActivity(),
         handler.post {
             upMenu()
             binding.readMenu.upBookView()
+            progressSyncHelper.onBookUpdated(ReadBook.book)
         }
     }
 
@@ -1005,6 +1015,7 @@ class ReadBookActivity : BaseReadBookActivity(),
 
     override fun notifyBookChanged() {
         bookChanged = true
+        runOnUiThread { progressSyncHelper.onBookChanging() }
         if (!ReadBook.inBookshelf) {
             viewModel.removeFromBookshelf { super.finish() }
         }
@@ -1538,6 +1549,7 @@ class ReadBookActivity : BaseReadBookActivity(),
 
     override fun onDestroy() {
         super.onDestroy()
+        progressSyncHelper.onDestroy()
         tts?.clearTts()
         textActionMenu.dismiss()
         popupAction.dismiss()

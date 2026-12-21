@@ -4,7 +4,12 @@
 
     <item
         android:id="@+id/menu_download"
-        android:title="@string/action_download"
+        android:title="@string/sync_update_action_download"
         app:showAsAction="always" />
+
+    <item
+        android:id="@+id/menu_ignore_version"
+        android:title="@string/sync_update_action_ignore"
+        app:showAsAction="never" />
 
 </menu>

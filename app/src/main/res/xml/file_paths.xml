@@ -13,6 +13,9 @@
         name="external_files"
         path="." />
     <cache-path
+        name="sync_updates"
+        path="sync_updates/" />
+    <cache-path
         name="cache"
         path="." />
     <external-cache-path

@@ -11,6 +11,39 @@ class ProgressPolicyTest {
     private val gson = Gson()
     private val local = BookProgress("测试", "作者", 2, 18, 100, null)
 
+    @Test fun wakingAndTurningOnePageCannotUndoUnseenCloudEdits() {
+        val remote = local.copy(durChapterIndex = 3, durChapterTime = 99)
+        assertEquals(CONFLICT, ProgressPolicy.guard(PUSH, local, remote, 80, false, false))
+        assertEquals(CONFLICT, ProgressPolicy.guard(PUSH, local, remote.copy(durChapterIndex = 2,
+            durChapterPos = 40), 80, false, false))
+        assertEquals(PUSH, ProgressPolicy.guard(PUSH, local, remote, 99, false, false))
+    }
+
+    @Test fun unexpectedFiveChapterRollbackRequiresConfirmation() {
+        val remote = local.copy(durChapterIndex = 7, durChapterTime = 99)
+        assertEquals(CONFLICT, ProgressPolicy.guard(PUSH, local, remote, 99, false, false))
+        assertEquals(PUSH, ProgressPolicy.guard(PUSH, local, remote, 99, true, false))
+        assertEquals(PULL, ProgressPolicy.guard(PULL, local, remote, 99, false, false))
+    }
+
+    @Test fun deferredConflictSurvivesNextEditAndReopen() {
+        val remote = local.copy(durChapterIndex = 7)
+        assertEquals(CONFLICT, ProgressPolicy.guard(PUSH, local, remote, 99, true, true))
+        assertEquals(CONFLICT, ProgressPolicy.guard(PULL, local, remote, 99, false, true))
+        assertEquals(KEEP, ProgressPolicy.guard(KEEP, local, local, 100, false, true))
+    }
+
+    @Test fun historyKeepsTenDistinctPositionsNewestFirst() {
+        var h = emptyList<BookProgress>()
+        for (i in 0..14) h = ProgressPolicy.remember(h, local.copy(durChapterIndex = i))
+        assertEquals((14 downTo 5).toList(), h.map { it.durChapterIndex })
+        val back = h.last().copy(durChapterTime = 150)
+        val after = ProgressPolicy.remember(h, back, null, local.copy(durChapterPos = Int.MAX_VALUE))
+        assertEquals(10, after.size)
+        assertEquals(back, after.first())
+        assertEquals(h.first(), after[1])
+    }
+
     @Test fun originalFormatAllowsZeroPositionAndMissingTitle() {
         val first = local.copy(durChapterIndex = 0, durChapterPos = 0)
         assertEquals(first, ProgressPolicy.decode(gson, gson.toJson(first), local))

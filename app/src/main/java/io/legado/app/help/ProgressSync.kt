@@ -9,6 +9,8 @@ import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import android.os.SystemClock
+import androidx.lifecycle.LiveData
+import androidx.lifecycle.MutableLiveData
 import io.legado.app.constant.AppLog
 import io.legado.app.constant.PreferKey
 import io.legado.app.data.entities.Book
@@ -22,6 +24,7 @@ import io.legado.app.utils.getPrefString
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
 import splitties.init.appCtx
+import java.util.concurrent.atomic.AtomicReference
 
 /** One app-wide writer. Reader lifecycle controls polling, not the lifetime of queued writes. */
 object ProgressSync {
@@ -35,6 +38,12 @@ object ProgressSync {
     @Volatile private var reading = false
     @Volatile private var active: Book? = null
     @Volatile private var opening: BookProgress? = null
+    private val wakeCheck = AtomicReference<Any?>(null)
+    data class Conflict(val local: BookProgress, val remote: BookProgress)
+    private data class Prompt(val id: String, val snapshot: String?, val item: Conflict, val choice: Boolean? = null)
+    private val prompt = AtomicReference<Prompt?>(null)
+    private val conflictEvents = MutableLiveData<Conflict?>()
+    val conflict: LiveData<Conflict?> = conflictEvents
 
     // Don't replay an offline edit into another account or directory.
     private fun prefix(): String? {
@@ -45,17 +54,65 @@ object ProgressSync {
 
     private fun key(path: String, p: BookProgress) = path + GSON.toJson(listOf(p.name, p.author))
 
+    private fun historyFor(id: String): List<BookProgress> = runCatching {
+        val json = prefs.getString("history:$id", null) ?: return emptyList()
+        GSON.fromJson(json, Array<BookProgress>::class.java).toList().take(10)
+    }.getOrDefault(emptyList())
+
+    fun history(book: Book): List<BookProgress> {
+        val path = prefix() ?: return emptyList()
+        return historyFor(key(path, BookProgress(book)))
+    }
+
+    private fun clearPrompt() {
+        if (prompt.getAndSet(null) != null) conflictEvents.postValue(null)
+    }
+
+    fun resolve(item: Conflict, useLocal: Boolean) {
+        val p = prompt.get() ?: return
+        val path = prefix() ?: return
+        if (p.item !== item || p.id != key(path, item.local) || !reading || !AppConfig.timedProgressSync) return
+        if (prompt.compareAndSet(p, p.copy(choice = useLocal))) {
+            conflictEvents.value = null
+            flush() // Re-read and compare both snapshots before acting on this decision.
+        }
+    }
+
+    fun restore(book: Book, progress: BookProgress): Boolean {
+        if (!reading || book !== ReadBook.book || book !== active || !AppConfig.timedProgressSync ||
+            progress.name != book.name || progress.author != book.author ||
+            progress.durChapterIndex !in 0 until ReadBook.chapterSize || progress.durChapterPos !in 0 until Int.MAX_VALUE) return false
+        val path = prefix() ?: return false
+        val id = key(path, progress)
+        if (progress !in historyFor(id)) return false
+        val previous = BookProgress(book).copy(durChapterIndex = ReadBook.durChapterIndex, durChapterPos = ReadBook.durChapterPos)
+        val target = progress.copy(durChapterTime = System.currentTimeMillis())
+        clearPrompt()
+        ReadBook.applyCloudProgress(target)
+        globalExecutor.execute {
+            synchronized(this) {
+                if (prefix() != path || !AppConfig.timedProgressSync) return@execute
+                val points = ProgressPolicy.remember(historyFor(id), previous, target)
+                prefs.edit().putString("history:$id", GSON.toJson(points)).remove("blocked:$id").apply()
+                record(target, true, true)
+            }
+        }
+        return true
+    }
+
     /** Called on the serial reader save executor, before scheduling any network work. */
     @Synchronized
-    fun record(p: BookProgress, immediate: Boolean) {
+    fun record(p: BookProgress, immediate: Boolean, explicitJump: Boolean = false) {
         if (!AppConfig.timedProgressSync || p.durChapterTime <= 0 || p.durChapterIndex < 0 ||
             p.durChapterPos !in 0 until Int.MAX_VALUE) return
         val id = key(prefix() ?: return, p)
         val old = prefs.getString(id, null)?.let { GSON.fromJson(it, BookProgress::class.java) }
         if (old != null && old.durChapterTime > p.durChapterTime) return
         val edit = prefs.edit().putString(id, GSON.toJson(p)).putString("status", "待上传")
+        if (explicitJump) edit.putInt("jump:$id", p.durChapterIndex)
+        else if (old?.durChapterIndex != p.durChapterIndex) edit.remove("jump:$id")
         if (!edit.commit()) AppLog.put("阅读进度队列写入失败")
-        if (immediate) flush()
+        if (immediate || wakeCheck.get() != null) flush()
     }
 
     fun flush() {
@@ -63,13 +120,20 @@ object ProgressSync {
     }
 
     fun opened(book: Book, jumped: Boolean) {
+        clearPrompt()
         // saveRead updates the shelf timestamp even when the user has not moved.
         opening = BookProgress(book).takeIf { it.durChapterIndex > 0 || it.durChapterPos > 0 }
         active = book
         if (jumped) {
             val progress = BookProgress(book).copy(durChapterTime = System.currentTimeMillis())
-            globalExecutor.execute { record(progress, true) }
-        } else flush()
+            globalExecutor.execute { record(progress, true, true) }
+        } else prioritizeReader()
+    }
+
+    private fun prioritizeReader() {
+        if (!AppConfig.timedProgressSync || !reading || active == null) return
+        wakeCheck.set(Any())
+        flush()
     }
 
     fun resume(reloading: Boolean) {
@@ -77,7 +141,7 @@ object ProgressSync {
         reading = true
         timer?.cancel()
         if (!AppConfig.timedProgressSync) return
-        if (!reloading) flush()
+        if (!reloading) prioritizeReader()
         timer = scope.launch {
             while (AppConfig.timedProgressSync) {
                 delay(AppConfig.progressIntervalSeconds * 1000L)
@@ -88,6 +152,7 @@ object ProgressSync {
 
     fun pause() {
         reading = false
+        wakeCheck.set(null)
         timer?.cancel()
         globalExecutor.execute { flush() }
     }
@@ -103,20 +168,26 @@ object ProgressSync {
         appCtx.registerReceiver(object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) {
                 if (reading && AppConfig.timedProgressSync) {
+                    if (intent.action == Intent.ACTION_SCREEN_ON) {
+                        prioritizeReader()
+                        return
+                    }
                     ReadBook.saveRead()
                     globalExecutor.execute { flush() }
                 }
             }
-        }, IntentFilter(Intent.ACTION_SCREEN_OFF))
+        }, IntentFilter(Intent.ACTION_SCREEN_OFF).apply { addAction(Intent.ACTION_SCREEN_ON) })
         scope.launch {
             var next = 0L
             var retry: Job? = null
             var backoff = 30L
             for (signal in wake) {
-                delay((next - SystemClock.elapsedRealtime()).coerceAtLeast(0))
+                if (wakeCheck.get() == null) delay((next - SystemClock.elapsedRealtime()).coerceAtLeast(0))
                 if (!AppConfig.timedProgressSync) continue
                 next = SystemClock.elapsedRealtime() + 3000
-                val ok = runCatching { drain() }.getOrElse { failure(it); false }
+                val priority = wakeCheck.get()
+                val ok = runCatching { drain(priority) }.getOrElse { failure(it); false }
+                wakeCheck.compareAndSet(priority, null)
                 retry?.cancel()
                 if (ok) {
                     retryAt = 0L
@@ -139,7 +210,7 @@ object ProgressSync {
         AppLog.put(message)
     }
 
-    private suspend fun drain(): Boolean {
+    private suspend fun drain(priority: Any?): Boolean {
         val path = prefix() ?: run {
             prefs.edit().putString("status", "请先配置 WebDAV 账号").apply()
             return true
@@ -175,14 +246,17 @@ object ProgressSync {
             if (path != prefix() || !AppConfig.timedProgressSync) return true
             try {
                 if (withTimeout(20000) { reconcile(path, id, p) }) completed = true else deferred = true
+                if (p === current) wakeCheck.compareAndSet(priority, null)
             } catch (e: Exception) {
                 failure(e)
                 failed = true
             }
+            if (priority !== wakeCheck.get() && wakeCheck.get() != null) return true
             if (queue.size > 1) delay(1000)
         }
         if (!failed) synchronized(this) {
             val status = when {
+                prompt.get() != null -> "进度冲突，请在阅读页确认"
                 deferred -> "有进度等待重新核对"
                 prefs.all.keys.any { it.startsWith(path) } -> "待上传"
                 else -> "已同步"
@@ -211,10 +285,54 @@ object ProgressSync {
             it.name == book.name && it.author == book.author && it.durChapterIndex == book.durChapterIndex &&
                 it.durChapterPos == book.durChapterPos
         }?.durChapterTime
-        val action = ProgressPolicy.decide(pending?.durChapterTime, seen, remote?.durChapterTime, same, firstLocalEdit)
+        val baseline = ProgressPolicy.decide(pending?.durChapterTime, seen, remote?.durChapterTime, same, firstLocalEdit)
+        val guarded = ProgressPolicy.guard(baseline, local, remote, seen,
+            pending != null && prefs.getInt("jump:$id", -1) == local.durChapterIndex,
+            prefs.getBoolean("blocked:$id", false))
+        val previous = prompt.get()?.takeIf { it.id == id }
+        val choice = previous?.takeIf {
+            it.snapshot == snapshot && it.item.remote == remote && ProgressPolicy.samePage(it.item.local, local)
+        }?.choice
+        val action = when (choice) {
+            true -> Action.PUSH
+            false -> Action.PULL
+            null -> guarded
+        }
+        var uploaded = local
         when (action) {
-            Action.CONFLICT -> error("进度版本冲突，请核对设备时间和阅读位置")
-            Action.PUSH -> dav.writeVersion(requireNotNull(snapshot), version)
+            Action.CONFLICT -> {
+                if (remote == null) error("云端文件已删除，请核对阅读位置")
+                synchronized(this) {
+                    if (snapshot != prefs.getString(id, null)) return false
+                    if (!prefs.getBoolean("blocked:$id", false)) {
+                        check(prefs.edit().putBoolean("blocked:$id", true).commit())
+                    }
+                }
+                val visible = withContext(Dispatchers.Main) {
+                    val b = active
+                    if (!reading || b == null || b !== ReadBook.book || b.name != local.name ||
+                        b.author != local.author || path != prefix() || !AppConfig.timedProgressSync ||
+                        snapshot != prefs.getString(id, null)) return@withContext false
+                    if (previous == null || previous.choice != null || previous.snapshot != snapshot ||
+                        previous.item.remote != remote || !ProgressPolicy.samePage(previous.item.local, local)) {
+                        val item = Conflict(local, remote)
+                        prompt.set(Prompt(id, snapshot, item))
+                        conflictEvents.value = item
+                    }
+                    true
+                }
+                if (!visible && snapshot != null) waitingForReader[id] = snapshot
+                return false
+            }
+            Action.PUSH -> {
+                if (choice == true) {
+                    val time = System.currentTimeMillis()
+                    check(time > maxOf(seen, requireNotNull(remote).durChapterTime)) { "请先校准设备时间" }
+                    uploaded = local.copy(durChapterTime = time)
+                }
+                if (snapshot != prefs.getString(id, null) || path != prefix() || !AppConfig.timedProgressSync) return false
+                dav.writeVersion(GSON.toJson(uploaded), version)
+            }
             Action.PULL -> {
                 val applied = withContext(Dispatchers.Main) {
                     val b = active ?: return@withContext false
@@ -234,12 +352,23 @@ object ProgressSync {
             }
             Action.KEEP -> Unit
         }
-        val stamp = if (action == Action.PUSH) local.durChapterTime else remote?.durChapterTime ?: return true
+        val stamp = if (action == Action.PUSH) uploaded.durChapterTime else remote?.durChapterTime ?: return true
         synchronized(this) {
             waitingForReader.remove(id)
-            if (stamp == seen && snapshot == null) return true
+            if (previous != null && prompt.compareAndSet(previous, null)) conflictEvents.postValue(null)
+            if (stamp == seen && snapshot == null && action == Action.KEEP && !prefs.getBoolean("blocked:$id", false)
+                && prefs.contains("history:$id")) return true
             val edit = prefs.edit().putLong("seen:$id", stamp)
-            if (snapshot != null && prefs.getString(id, null) == snapshot) edit.remove(id)
+            val history = historyFor(id)
+            val points = when (action) {
+                Action.PUSH -> ProgressPolicy.remember(history, remote, uploaded)
+                Action.PULL -> ProgressPolicy.remember(history, book, pending, remote)
+                else -> ProgressPolicy.remember(history, remote)
+            }
+            edit.putString("history:$id", GSON.toJson(points))
+            if (prefs.getString(id, null) == snapshot) {
+                edit.remove(id).remove("jump:$id").remove("blocked:$id")
+            }
             check(edit.commit()) { "同步结果写入失败" }
         }
         return true

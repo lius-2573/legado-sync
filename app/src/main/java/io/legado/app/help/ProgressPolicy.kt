@@ -8,6 +8,33 @@ import io.legado.app.data.entities.BookProgress
 internal object ProgressPolicy {
     enum class Action { PUSH, PULL, KEEP, CONFLICT }
 
+    fun samePage(a: BookProgress, b: BookProgress) = a.durChapterIndex == b.durChapterIndex &&
+        a.durChapterPos == b.durChapterPos && a.name == b.name && a.author == b.author
+
+    /** Newest first; repeated idle checks must not evict other positions. */
+    fun remember(history: List<BookProgress>, vararg points: BookProgress?): List<BookProgress> {
+        val result = history.toMutableList()
+        for (p in points) {
+            if (p == null || p.durChapterIndex < 0 || p.durChapterPos !in 0 until Int.MAX_VALUE) continue
+            result.removeAll { samePage(it, p) }
+            result.add(0, p)
+        }
+        return result.take(10)
+    }
+
+    /** A wake-up edit is not evidence that the reader wanted to undo unseen cloud progress. */
+    fun guard(
+        action: Action, local: BookProgress, remote: BookProgress?, seen: Long,
+        explicit: Boolean, blocked: Boolean
+    ): Action {
+        if (blocked && (remote == null || !samePage(local, remote))) return Action.CONFLICT
+        if (action != Action.PUSH || remote == null || explicit) return action
+        val behind = local.durChapterIndex < remote.durChapterIndex ||
+            (local.durChapterIndex == remote.durChapterIndex && local.durChapterPos < remote.durChapterPos)
+        return if (behind && (remote.durChapterTime > seen ||
+                remote.durChapterIndex - local.durChapterIndex >= 5)) Action.CONFLICT else action
+    }
+
     fun decode(gson: Gson, json: String, local: BookProgress): BookProgress {
         // Gson silently defaults absent primitive fields to zero (the start of the book).
         val obj = gson.fromJson(json, JsonObject::class.java)

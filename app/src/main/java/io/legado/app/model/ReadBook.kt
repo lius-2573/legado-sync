@@ -373,7 +373,7 @@ object ReadBook : CoroutineScope by MainScope() {
             callBack?.upContent()
             durChapterIndex = index
             ReadBook.durChapterPos = durChapterPos
-            saveRead()
+            saveRead(explicitJump = true)
             loadContent(resetPageOffset = true) {
                 success?.invoke()
             }
@@ -789,7 +789,7 @@ object ReadBook : CoroutineScope by MainScope() {
         saveRead(cloud = progress)
     }
 
-    fun saveRead(pageChanged: Boolean = false, cloud: BookProgress? = null) {
+    fun saveRead(pageChanged: Boolean = false, cloud: BookProgress? = null, explicitJump: Boolean = false) {
         val book = book ?: return
         val index = durChapterIndex
         val position = durChapterPos
@@ -810,7 +810,7 @@ object ReadBook : CoroutineScope by MainScope() {
                 }
             }
             if (cloud == null && moved && AppConfig.timedProgressSync) {
-                ProgressSync.record(BookProgress(book), chapterChanged)
+                ProgressSync.record(BookProgress(book), chapterChanged, explicitJump)
             }
             appDb.bookDao.update(book)
         }

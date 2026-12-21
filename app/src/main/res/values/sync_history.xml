@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="sync_progress_history">Progress history</string>
+    <string name="sync_history_empty">No progress history</string>
+    <string name="sync_history_load_failed">Failed to load progress history</string>
+    <string name="sync_history_restore_title">Restore progress</string>
+    <string name="sync_history_restore_message">Restore \"%1$s\" to this record?\n\n%2$s</string>
+    <string name="sync_history_restore_action">Restore</string>
+    <string name="sync_history_restore_failed">Failed to restore progress</string>
+    <string name="sync_history_item_format">Chapter %1$d  %2$s\n%3$s · Pos %4$d</string>
+    <string name="sync_history_detail_format">Chapter %1$d  %2$s\nTime: %3$s\nPosition: %4$d</string>
+    <string name="sync_history_untitled">Untitled chapter</string>
+    <string name="sync_history_unknown_time">Unknown time</string>
+    <string name="sync_conflict_title">Sync progress conflict</string>
+    <string name="sync_conflict_message">Abnormal progress rollback or conflict detected for \"%1$s\":\n\nLocal progress\n%2$s\n\nCloud progress\n%3$s</string>
+    <string name="sync_conflict_keep_local">Keep local</string>
+    <string name="sync_conflict_use_cloud">Use cloud</string>
+    <string name="sync_conflict_later">Later</string>
+    <string name="sync_conflict_resolve_failed">Failed to handle sync conflict</string>
+</resources>
