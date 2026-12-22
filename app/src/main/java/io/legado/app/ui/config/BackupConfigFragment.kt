@@ -20,6 +20,7 @@ import io.legado.app.constant.AppLog
 import io.legado.app.constant.PreferKey
 import io.legado.app.exception.NoStackTraceException
 import io.legado.app.help.AppWebDav
+import io.legado.app.help.SyncDiagnostics
 import io.legado.app.help.config.AppConfig
 import io.legado.app.help.config.LocalConfig
 import io.legado.app.help.coroutine.Coroutine
@@ -53,8 +54,6 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import splitties.init.appCtx
-import java.text.DateFormat
-import java.util.Date
 import kotlin.collections.set
 import kotlin.coroutines.coroutineContext
 
@@ -63,7 +62,6 @@ class BackupConfigFragment : PreferenceFragment(),
     MenuProvider {
 
     private val viewModel by activityViewModels<ConfigViewModel>()
-    private val progressSyncPrefs by lazy { appCtx.getSharedPreferences("progress_sync", 0) }
     private val waitDialog by lazy { WaitDialog(requireContext()) }
     private var backupJob: Job? = null
     private var restoreJob: Job? = null
@@ -155,8 +153,9 @@ class BackupConfigFragment : PreferenceFragment(),
         super.onViewCreated(view, savedInstanceState)
         activity?.setTitle(R.string.backup_restore)
         preferenceManager.sharedPreferences?.registerOnSharedPreferenceChangeListener(this)
-        progressSyncPrefs.registerOnSharedPreferenceChangeListener(this)
-        updateProgressSyncStatus()
+        SyncDiagnostics.status.observe(viewLifecycleOwner) {
+            upPreferenceSummary("progressSyncStatus", SyncDiagnostics.summary())
+        }
         listView.setEdgeEffectColor(primaryColor)
         activity?.addMenuProvider(this, viewLifecycleOwner)
         if (!LocalConfig.backupHelpVersionIsLast) {
@@ -187,10 +186,6 @@ class BackupConfigFragment : PreferenceFragment(),
     }
 
     override fun onSharedPreferenceChanged(sharedPreferences: SharedPreferences?, key: String?) {
-        if (sharedPreferences === progressSyncPrefs) {
-            updateProgressSyncStatus()
-            return
-        }
         when (key) {
             PreferKey.backupPath -> upPreferenceSummary(key, getPrefString(key))
             PreferKey.webDavUrl,
@@ -205,16 +200,14 @@ class BackupConfigFragment : PreferenceFragment(),
         }
     }
 
-    private fun updateProgressSyncStatus() {
-        val status = progressSyncPrefs.getString("status", null)
-            ?.takeIf { it.isNotBlank() } ?: getString(R.string.progress_sync_no_status)
-        val lastSuccess = progressSyncPrefs.getLong("lastSuccess", 0L)
-        val time = if (lastSuccess > 0) {
-            DateFormat.getDateTimeInstance().format(Date(lastSuccess))
-        } else {
-            getString(R.string.progress_sync_never)
+    private fun showSyncLog() {
+        alert(getString(R.string.sync_journal_title), SyncDiagnostics.log()) {
+            if (AppConfig.syncBookProgress) {
+                positiveButton(R.string.sync_retry) { viewModel.retrySync() }
+            }
+            neutralButton(R.string.sync_log_clear) { SyncDiagnostics.clearLog() }
+            cancelButton()
         }
-        upPreferenceSummary("progressSyncStatus", getString(R.string.progress_sync_details, status, time))
     }
 
     private fun upPreferenceSummary(preferenceKey: String, value: String?) {
@@ -262,9 +255,11 @@ class BackupConfigFragment : PreferenceFragment(),
         when (preference.key) {
             PreferKey.backupPath -> selectBackupPath.launch()
             PreferKey.restoreIgnore -> backupIgnore()
-            "progressSyncStatus" -> showDialogFragment<AppLogDialog>()
+            "progressSyncStatus" -> showSyncLog()
+            "syncRetry" -> viewModel.retrySync()
             "web_dav_backup" -> backup()
             "web_dav_restore" -> restore()
+            "undoProgressRestore" -> requireContext().showUndoProgressRestore()
             "import_old" -> restoreOld.launch()
         }
         return super.onPreferenceTreeClick(preference)
@@ -431,7 +426,6 @@ class BackupConfigFragment : PreferenceFragment(),
     }
 
     override fun onDestroyView() {
-        progressSyncPrefs.unregisterOnSharedPreferenceChangeListener(this)
         super.onDestroyView()
         waitDialog.dismiss()
     }

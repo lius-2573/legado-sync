@@ -91,11 +91,18 @@ jobs:
           test "$("$analyzer" manifest version-code "$apk")" = "$((20000+n))"
           test "$("$analyzer" manifest version-name "$apk")" = "3.25-Sync.$n"
           test "$("$analyzer" manifest debuggable "$apk")" = false
+          # Keep the GitHub release body and the first section of the in-app changelog in sync.
+          notes="$(dirname "$apk")/release-notes.md"
+          awk '/^## / { if (++sections == 2) exit; next } sections == 1 && NF { print }' app/src/main/assets/updateLog.md > "$notes"
+          test -s "$notes"
+          printf '\nAndroid · %s\n' "$GITHUB_SHA" >> "$notes"
           echo "number=$n" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v4
         with:
           name: unsigned-ci-input-do-not-install
-          path: sync/app/build/outputs/apk/app/debug/*.apk
+          path: |
+            sync/app/build/outputs/apk/app/debug/*.apk
+            sync/app/build/outputs/apk/app/debug/release-notes.md
           retention-days: 1
           if-no-files-found: error
 
@@ -208,4 +215,4 @@ jobs:
             [[ "$previous" != "$tag" ]] || exit 0
             (( N > ${previous##*.} )) || { echo 'Non-increasing version'; exit 1; }
           fi
-          gh release create "$tag" "$apk" "$apk.sha256" signing-cert.sha256 --target "$GITHUB_SHA" --latest --title "阅读同步版 3.25-Sync.$N" --notes "阅读同步版 · Android · $GITHUB_SHA"
+          gh release create "$tag" "$apk" "$apk.sha256" signing-cert.sha256 --target "$GITHUB_SHA" --latest --title "阅读同步版 3.25-Sync.$N" --notes-file unsigned/release-notes.md

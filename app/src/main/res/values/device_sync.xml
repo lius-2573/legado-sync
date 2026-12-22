@@ -1,0 +1,28 @@
+<resources>
+    <string-array name="sync_history_limits" translatable="false">
+        <item>10</item>
+        <item>20</item>
+        <item>50</item>
+    </string-array>
+    <string name="sync_device_options">Sync on this device</string>
+    <string name="sync_adaptive">Reduce checks while idle</string>
+    <string name="sync_adaptive_hint">Check less often when you stop turning pages. Resume the selected interval when you read again.</string>
+    <string name="sync_history_capacity">Positions kept per book</string>
+    <string name="sync_reader_status">Show sync status in the reader menu</string>
+    <string name="sync_defer_conflicts">Handle conflicts from the menu</string>
+    <string name="sync_defer_hint">Pause conflicting updates without a pop-up. Open Sync reading progress in the reader to choose.</string>
+    <string name="sync_handoff_option">Suggest a book from another device at startup</string>
+    <string name="sync_handoff_hint">Checks shelf progress on WebDAV. Give each device a different name.</string>
+    <string name="sync_backup_prompt">Notify me of newer backups at startup</string>
+    <string name="sync_device_at">%1$s · %2$s</string>
+    <string name="sync_unknown_device">Unknown device</string>
+    <string name="sync_undo_restore">Undo the last progress restore</string>
+    <string name="sync_undo_restore_hint">Use the snapshot saved on this device before a progress-only restore.</string>
+    <string name="sync_retry">Retry sync</string>
+    <string name="sync_retry_hint">Check WebDAV and retry pending changes. In standard mode, check shelf progress.</string>
+    <string name="sync_retrying">Checking WebDAV…</string>
+    <string name="sync_retry_failed">Check the network and WebDAV settings</string>
+    <string name="sync_retry_started">Connected. Sync requested.</string>
+    <string name="sync_journal_title">Sync log · latest 80 events</string>
+    <string name="sync_log_clear">Clear log</string>
+</resources>

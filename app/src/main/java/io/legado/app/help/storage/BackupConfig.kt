@@ -12,7 +12,7 @@ import splitties.init.appCtx
  */
 object BackupConfig {
 
-    private val ignoreConfigPath = FileUtils.getPath(appCtx.filesDir, "restoreIgnore.json")
+    private val ignoreConfigPath by lazy { FileUtils.getPath(appCtx.filesDir, "restoreIgnore.json") }
     val ignoreConfig: HashMap<String, Boolean> by lazy {
         val file = FileUtils.createFileIfNotExist(ignoreConfigPath)
         val json = file.readText()
@@ -46,6 +46,9 @@ object BackupConfig {
         PreferKey.defaultBookTreeUri,
         "importBookPath",
         PreferKey.backupLocalBooks,
+        PreferKey.syncBookProgress,
+        PreferKey.timedProgressSync,
+        PreferKey.progressIntervalSeconds,
         PreferKey.webDavDeviceName,
         PreferKey.launcherIcon,
         PreferKey.bitmapCacheSize,
@@ -75,6 +78,7 @@ object BackupConfig {
 
     fun keyIsNotIgnore(key: String): Boolean {
         return when {
+            key.startsWith("syncDevice_") -> false
             ignorePrefKeys.contains(key) -> false
             readPrefKeys.contains(key) && ignoreReadConfig -> false
             PreferKey.themeMode == key && ignoreThemeMode -> false

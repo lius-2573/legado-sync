@@ -1,6 +1,7 @@
 package io.legado.app.api.controller
 
 import androidx.core.graphics.drawable.toBitmap
+import androidx.room.withTransaction
 import io.legado.app.api.ReturnData
 import io.legado.app.data.appDb
 import io.legado.app.data.entities.Book
@@ -8,6 +9,8 @@ import io.legado.app.data.entities.BookProgress
 import io.legado.app.data.entities.BookSource
 import io.legado.app.help.AppWebDav
 import io.legado.app.help.CacheManager
+import io.legado.app.help.OrdinaryProgressPolicy
+import io.legado.app.help.ProgressSync
 import io.legado.app.help.book.BookHelp
 import io.legado.app.help.book.ContentProcessor
 import io.legado.app.help.book.isLocal
@@ -206,8 +209,9 @@ object BookController {
     suspend fun saveBook(postData: String?): ReturnData {
         val returnData = ReturnData()
         GSON.fromJsonObject<Book>(postData).getOrNull()?.let { book ->
-            AppWebDav.uploadBookProgress(BookProgress(book)) { book.syncTime = System.currentTimeMillis() }
             book.save()
+            // Never publish an old whole-book snapshot after waiting on WebDAV.
+            AppWebDav.uploadBookProgress(BookProgress(book))
             return returnData.setData("")
         }
         return returnData.setErrorMsg("格式不对")
@@ -233,24 +237,21 @@ object BookController {
         GSON.fromJsonObject<BookProgress>(postData)
             .onFailure { it.printOnDebug() }
             .getOrNull()?.let { bookProgress ->
-                appDb.bookDao.getBook(bookProgress.name, bookProgress.author)?.let { book ->
-                    book.durChapterIndex = bookProgress.durChapterIndex
-                    book.durChapterPos = bookProgress.durChapterPos
-                    book.durChapterTitle = bookProgress.durChapterTitle
-                    book.durChapterTime = bookProgress.durChapterTime
-                    AppWebDav.uploadBookProgress(bookProgress) {
-                        book.syncTime = System.currentTimeMillis()
+                val saved = ProgressSync.withSyncLock {
+                    appDb.withTransaction {
+                        val book = appDb.bookDao.getBook(bookProgress.name, bookProgress.author)
+                            ?: return@withTransaction false
+                        if (!OrdinaryProgressPolicy.valid(bookProgress, book.totalChapterNum) ||
+                            bookProgress.durChapterTime < book.durChapterTime) return@withTransaction false
+                        appDb.bookDao.restoreProgress(bookProgress.name, bookProgress.author,
+                            bookProgress.durChapterIndex, bookProgress.durChapterPos,
+                            bookProgress.durChapterTitle, bookProgress.durChapterTime) == 1
                     }
-                    appDb.bookDao.update(book)
-                    ReadBook.book?.let {
-                        if (it.name == bookProgress.name &&
-                            it.author == bookProgress.author
-                        ) {
-                            ReadBook.webBookProgress = bookProgress
-                        }
-                    }
-                    return returnData.setData("")
                 }
+                if (!saved) return returnData.setErrorMsg("进度无效或已过期，请刷新书架")
+                if (ReadBook.isInUse(bookProgress)) ReadBook.webBookProgress = bookProgress
+                AppWebDav.uploadBookProgress(bookProgress)
+                return returnData.setData("")
             }
         return returnData.setErrorMsg("格式不对")
     }

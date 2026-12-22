@@ -8,10 +8,12 @@ import io.legado.app.BuildConfig
 import io.legado.app.R
 import io.legado.app.constant.AppConst.androidId
 import io.legado.app.constant.AppLog
+import io.legado.app.constant.BookType
 import io.legado.app.constant.PreferKey
 import io.legado.app.data.appDb
 import io.legado.app.data.entities.Book
 import io.legado.app.data.entities.BookGroup
+import io.legado.app.data.entities.BookProgress
 import io.legado.app.data.entities.BookSource
 import io.legado.app.data.entities.Bookmark
 import io.legado.app.data.entities.DictRule
@@ -28,12 +30,14 @@ import io.legado.app.data.entities.TxtTocRule
 import io.legado.app.help.AppWebDav
 import io.legado.app.help.DirectLinkUpload
 import io.legado.app.help.LauncherIconHelp
+import io.legado.app.help.ProgressSync
 import io.legado.app.help.book.isLocal
 import io.legado.app.help.book.upType
 import io.legado.app.help.config.AppConfig
 import io.legado.app.help.config.LocalConfig
 import io.legado.app.help.config.ReadBookConfig
 import io.legado.app.help.config.ThemeConfig
+import io.legado.app.model.ReadBook
 import io.legado.app.model.localBook.LocalBook
 import io.legado.app.utils.ACache
 import io.legado.app.utils.FileUtils
@@ -44,13 +48,14 @@ import io.legado.app.utils.fromJsonArray
 import io.legado.app.utils.getPrefBoolean
 import io.legado.app.utils.getPrefInt
 import io.legado.app.utils.getPrefString
-import io.legado.app.utils.getSharedPreferences
 import io.legado.app.utils.isContentScheme
 import io.legado.app.utils.isJsonArray
 import io.legado.app.utils.openInputStream
 import io.legado.app.utils.toastOnUi
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers.IO
 import kotlinx.coroutines.Dispatchers.Main
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.withLock
@@ -61,12 +66,18 @@ import java.io.FileInputStream
 import java.io.InputStream
 import kotlin.coroutines.coroutineContext
 
-enum class RestoreMode { PROGRESS_ONLY, FULL }
+sealed class RestoreMode {
+    object PROGRESS_ONLY : RestoreMode()
+    object FULL : RestoreMode()
+    internal class Preview(val present: (RestorePreview) -> Unit) : RestoreMode()
+}
 
 /**
  * 恢复
  */
 object Restore {
+
+    private val journal by lazy { RestoreJournal(appCtx.noBackupFilesDir, GSON) }
 
     suspend fun restore(context: Context, uri: Uri, mode: RestoreMode): Unit = Backup.mutex.withLock {
         val input = if (uri.isContentScheme()) {
@@ -81,23 +92,83 @@ object Restore {
     /** Both callers hold Backup.mutex. Choose the scope before extracting anything. */
     internal suspend fun restoreArchive(input: InputStream, mode: RestoreMode) {
         when (mode) {
-            RestoreMode.PROGRESS_ONLY -> {
-                val positions = ProgressRestore.read(input)
-                val restored = appDb.withTransaction {
-                    positions.sumOf { p ->
-                        coroutineContext.ensureActive()
-                        appDb.bookDao.restoreProgress(
-                            p.name, p.author, p.durChapterIndex, p.durChapterPos, p.durChapterTitle, p.durChapterTime
-                        )
-                    }
+            RestoreMode.PROGRESS_ONLY, is RestoreMode.Preview -> withContext(IO) {
+                val preview = ProgressRestore.preview(input, { coroutineContext.ensureActive() }) {
+                    coroutineContext.ensureActive()
+                    localBook(it)
                 }
-                if (restored == 0) appCtx.toastOnUi(R.string.restore_progress_empty)
-                else appCtx.toastOnUi(appCtx.getString(R.string.restore_progress_count, restored))
+                coroutineContext.ensureActive()
+                if (preview.rows.isEmpty()) {
+                    appCtx.toastOnUi(R.string.restore_progress_empty)
+                } else if (mode is RestoreMode.Preview) {
+                    // Post the preview and return. Never wait for user input under Backup.mutex.
+                    mode.present(preview)
+                } else {
+                    val changes = preview.rows.mapNotNull { it.change(force = false) }
+                    val count = applyChanges(changes).size
+                    showProgressResult(count, preview.total)
+                }
             }
             RestoreMode.FULL -> {
                 FileUtils.delete(Backup.backupPath)
                 ZipUtils.unZipToPath(input, Backup.backupPath)
                 restoreFull(Backup.backupPath)
+            }
+        }
+    }
+
+    private fun localBook(p: BookProgress): RestoreShelfBook? {
+        val book = appDb.bookDao.getBook(p.name, p.author) ?: return null
+        if (book.type and BookType.notShelf != 0) return null
+        return RestoreShelfBook(book.bookUrl, BookProgress(book), book.totalChapterNum, ReadBook.isInUse(p))
+    }
+
+    internal suspend fun restoreSelected(rows: List<RestoreRow>, force: Boolean): Int = Backup.mutex.withLock {
+        applyChanges(rows.mapNotNull { it.change(force) }).size
+    }
+
+    internal fun showProgressResult(count: Int, total: Int, undo: Boolean = false) {
+        val message = when {
+            count == 0 -> appCtx.getString(R.string.restore_all_skipped, total)
+            undo -> appCtx.getString(R.string.restore_undo_result, count, total - count)
+            else -> appCtx.getString(R.string.restore_selected_result, count, total - count)
+        }
+        appCtx.toastOnUi(message)
+    }
+
+    internal suspend fun lastProgressRestore(): RestoreSnapshot? = Backup.mutex.withLock { journal.read() }
+
+    internal suspend fun undoProgressRestore(snapshot: RestoreSnapshot): Int = Backup.mutex.withLock {
+        // The confirmation could have been left open while a different restore ran.
+        if (journal.read() != snapshot) return@withLock 0
+        val restored = applyChanges(snapshot.changes.map { it.reverse() }, undo = true)
+        if (restored.isNotEmpty()) journal.clear()
+        restored.size
+    }
+
+    /** Recheck the exact preview (or restored state on undo) inside the same SQL transaction. */
+    private suspend fun applyChanges(changes: List<RestoreChange>, undo: Boolean = false): List<BookProgress> {
+        if (changes.isEmpty()) return emptyList()
+        return ProgressSync.withRestoreLock {
+            val caller = coroutineContext
+            // Honour cancellation up to publication. Once started, finish the transaction and
+            // return the actual rows to ProgressSync even if the activity is destroyed.
+            withContext(NonCancellable) {
+                appDb.withTransaction {
+                    val verified = changes.filter {
+                        caller.ensureActive()
+                        it.stillApplies(localBook(it.before))
+                    }
+                    caller.ensureActive()
+                    if (!undo) journal.save(verified)
+                    verified.map { change ->
+                        val p = change.after
+                        check(appDb.bookDao.restoreProgress(
+                            p.name, p.author, p.durChapterIndex, p.durChapterPos, p.durChapterTitle, p.durChapterTime
+                        ) == 1)
+                        p
+                    }
+                }
             }
         }
     }
@@ -150,8 +221,22 @@ object Restore {
                     newBooks.add(book)
                 }
             }
-            appDb.bookDao.update(*updateBooks.toTypedArray())
-            appDb.bookDao.insert(*newBooks.toTypedArray())
+            // The original files may have taken minutes to download. Serialize only publication
+            // of the shelf, not that network work, with in-flight reader/queue writes.
+            ProgressSync.withRestoreLock {
+                appDb.withTransaction {
+                    val positions = (updateBooks + newBooks).mapNotNull { incoming ->
+                        val p = BookProgress(incoming)
+                        val old = appDb.bookDao.getBook(p.name, p.author)
+                        p.takeIf { ProgressSync.hasPendingOrProtected(p) ||
+                            (old != null && (old.durChapterIndex != p.durChapterIndex ||
+                                old.durChapterPos != p.durChapterPos)) }
+                    }
+                    appDb.bookDao.update(*updateBooks.toTypedArray())
+                    appDb.bookDao.insert(*newBooks.toTypedArray())
+                    positions
+                }
+            }
         }
         fileToListT<Bookmark>(path, "bookmark.json")?.let {
             appDb.bookmarkDao.insert(*it.toTypedArray())
@@ -261,44 +346,36 @@ object Restore {
                 AppLog.put("恢复阅读界面出错\n${it.localizedMessage}", it)
             }
         }
-        try {
-            AppWebDav.downBgs()
+        val backgroundsOk = try {
+            BackupConfig.ignoreReadConfig || AppWebDav.downBgs()
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             AppLog.put("背景图片恢复失败：${e.localizedMessage}")
+            false
         }
-        appCtx.getSharedPreferences(path, "config")?.all?.let { map ->
+        var credentialsOk = true
+        BackupPreferences.read(File(path, "config.xml"))?.let { map ->
             val edit = appCtx.defaultSharedPreferences.edit()
-
+            // Restore the DAV endpoint and credentials together or keep this device's set.
+            // In particular, never send a retained local password to a different server.
+            if (!AppConfig.backupLocalBooks && PreferKey.webDavPassword in map) {
+                val settings = BackupSecrets.restoreDav(map) { aes.decryptStr(it) }
+                if (settings != null) {
+                    settings.forEach { (key, value) -> edit.putString(key, value) }
+                } else {
+                    credentialsOk = false
+                    AppLog.put(appCtx.getString(R.string.restore_dav_skipped))
+                }
+            }
             map.forEach { (key, value) ->
-                // A restored archive must not redirect future uploads of private books.
-                if (AppConfig.backupLocalBooks && key in setOf(PreferKey.webDavUrl, PreferKey.webDavDir,
-                        PreferKey.webDavAccount, PreferKey.webDavPassword)) return@forEach
-                if (BackupConfig.keyIsNotIgnore(key)) {
-                    when (key) {
-                        PreferKey.webDavPassword -> {
-                            kotlin.runCatching {
-                                aes.decryptStr(value.toString())
-                            }.getOrNull()?.let {
-                                edit.putString(key, it)
-                            } ?: let {
-                                if (appCtx.getPrefString(PreferKey.webDavPassword)
-                                        .isNullOrBlank()
-                                ) {
-                                    edit.putString(key, value.toString())
-                                }
-                            }
-                        }
-
-                        else -> when (value) {
-                            is Int -> edit.putInt(key, value)
-                            is Boolean -> edit.putBoolean(key, value)
-                            is Long -> edit.putLong(key, value)
-                            is Float -> edit.putFloat(key, value)
-                            is String -> edit.putString(key, value)
-                        }
-                    }
+                if (key in BackupSecrets.davKeys || !BackupConfig.keyIsNotIgnore(key)) return@forEach
+                when (value) {
+                    is Int -> edit.putInt(key, value)
+                    is Boolean -> edit.putBoolean(key, value)
+                    is Long -> edit.putLong(key, value)
+                    is Float -> edit.putFloat(key, value)
+                    is String -> edit.putString(key, value)
                 }
             }
             edit.apply()
@@ -310,9 +387,14 @@ object Restore {
             hideNavigationBar = appCtx.getPrefBoolean(PreferKey.hideNavigationBar)
             autoReadSpeed = appCtx.getPrefInt(PreferKey.autoReadSpeed, 46)
         }
-        if (fileFailures > 0) {
-            appCtx.toastOnUi(appCtx.getString(R.string.restore_books_partial, fileFailures))
-        } else appCtx.toastOnUi(R.string.restore_success)
+        val result = if (fileFailures > 0) {
+            appCtx.getString(R.string.restore_books_partial, fileFailures)
+        } else appCtx.getString(R.string.restore_success)
+        appCtx.toastOnUi(buildString {
+            append(result)
+            if (!credentialsOk) append("\n").append(appCtx.getString(R.string.restore_dav_skipped))
+            if (!backgroundsOk) append("\n").append(appCtx.getString(R.string.restore_background_error))
+        })
         withContext(Main) {
             delay(100)
             if (!BuildConfig.DEBUG) {

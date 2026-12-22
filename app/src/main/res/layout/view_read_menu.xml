@@ -211,6 +211,20 @@
 
         </LinearLayout>
 
+        <TextView
+            android:id="@+id/tv_sync_status"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:ellipsize="end"
+            android:gravity="center"
+            android:maxLines="2"
+            android:paddingStart="12dp"
+            android:paddingTop="5dp"
+            android:paddingEnd="12dp"
+            android:paddingBottom="5dp"
+            android:textSize="13sp"
+            android:visibility="gone" />
+
         <!--底部设置栏-->
         <FrameLayout
             android:layout_width="match_parent"

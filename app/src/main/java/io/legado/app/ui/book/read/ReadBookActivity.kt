@@ -33,7 +33,6 @@ import io.legado.app.constant.Status
 import io.legado.app.data.appDb
 import io.legado.app.data.entities.Book
 import io.legado.app.data.entities.BookChapter
-import io.legado.app.data.entities.BookProgress
 import io.legado.app.data.entities.BookSource
 import io.legado.app.exception.NoStackTraceException
 import io.legado.app.help.AppWebDav
@@ -217,7 +216,7 @@ class ReadBookActivity : BaseReadBookActivity(),
         PopupAction(this)
     }
     private val progressSyncHelper by lazy {
-        ReadProgressSyncHelper(this)
+        ReadProgressSyncHelper(this, binding.readMenu)
     }
     override val isInitFinish: Boolean get() = viewModel.isInitFinish
     override val isScroll: Boolean get() = binding.readView.isScroll
@@ -261,7 +260,7 @@ class ReadBookActivity : BaseReadBookActivity(),
         window.setBackgroundDrawable(null)
         upScreenTimeOut()
         ReadBook.register(this)
-        progressSyncHelper.attach()
+        progressSyncHelper.attach { menu?.let(progressSyncHelper::updateMenu) }
         onBackPressedDispatcher.addCallback(this) {
             if (isShowingSearchResult) {
                 exitSearchMenu()
@@ -344,6 +343,7 @@ class ReadBookActivity : BaseReadBookActivity(),
     }
 
     override fun onPause() {
+        progressSyncHelper.onPause()
         super.onPause()
         autoPageStop()
         backupJob?.cancel()
@@ -421,11 +421,6 @@ class ReadBookActivity : BaseReadBookActivity(),
             }
         }
         progressSyncHelper.updateMenu(menu)
-        lifecycleScope.launch {
-            val hasConflict = progressSyncHelper.hasMatchingConflict(book)
-            menu.findItem(R.id.menu_get_progress)?.isVisible =
-                hasConflict || withContext(IO) { AppWebDav.isOk }
-        }
     }
 
     /**
@@ -570,10 +565,16 @@ class ReadBookActivity : BaseReadBookActivity(),
                 }
             }
 
-            R.id.menu_get_progress -> ReadBook.book?.let {
-                if (!progressSyncHelper.onSyncMenuClick(it)) {
-                    viewModel.syncBookProgress(it) { progress ->
-                        sureSyncProgress(progress)
+            R.id.menu_get_progress -> ReadBook.book?.let { book ->
+                if (!progressSyncHelper.onSyncMenuClick(book)) {
+                    viewModel.syncBookProgress(book, onMissing = { local ->
+                        progressSyncHelper.confirmCreateProgress(book, local) {
+                            viewModel.confirmCloudProgress(local, useLocal = true)
+                        }
+                    }) { progress ->
+                        progressSyncHelper.confirmManualSync(book, progress) { useLocal ->
+                            viewModel.confirmCloudProgress(progress, useLocal = useLocal)
+                        }
                     }
                 }
             }
@@ -1416,16 +1417,6 @@ class ReadBookActivity : BaseReadBookActivity(),
         }
     }
 
-    private fun sureSyncProgress(progress: BookProgress) {
-        alert(R.string.get_book_progress) {
-            setMessage(R.string.current_progress_exceeds_cloud)
-            okButton {
-                ReadBook.setProgress(progress)
-            }
-            noButton()
-        }
-    }
-
     /* 进度条跳转到指定章节 */
     override fun skipToChapter(index: Int) {
         ReadBook.saveCurrentBookProcess() //退出章节跳转恢复此时进度
@@ -1439,6 +1430,7 @@ class ReadBookActivity : BaseReadBookActivity(),
     }
 
     override fun onMenuShow() {
+        progressSyncHelper.onMenuShow()
         binding.readView.autoPager.pause()
     }
 
@@ -1518,7 +1510,6 @@ class ReadBookActivity : BaseReadBookActivity(),
             ReadBook.book?.let {
                 AppWebDav.uploadBookProgress(it)
                 ensureActive()
-                it.update()
                 Backup.autoBack(this@ReadBookActivity)
             }
         }

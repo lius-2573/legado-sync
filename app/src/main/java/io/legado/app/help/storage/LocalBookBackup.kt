@@ -7,6 +7,7 @@ import io.legado.app.help.AppWebDav
 import io.legado.app.help.book.isLocal
 import io.legado.app.help.book.isNotShelf
 import io.legado.app.lib.webdav.WebDav
+import io.legado.app.utils.GSON
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ensureActive
 import splitties.init.appCtx
@@ -26,14 +27,22 @@ internal object LocalBookBackup {
     suspend fun upload(books: List<Book>): List<BookFileRecord> {
         if (books.isEmpty()) return emptyList()
         val folder = AppWebDav.localBooksFolder()
+        // Validate opt-in and HTTPS first; a newly configured account may not have a root yet.
+        check(AppWebDav.ensureAuthorization() === folder.authorization) { "WebDAV 设置已变更" }
         check(folder.makeAsDir()) { "无法创建 WebDAV 本地书籍目录" }
-        val sizes = folder.listFiles().associate { it.displayName to it.size }.toMutableMap()
+        val sizes = folder.listFiles().filterNot { it.isDir }
+            .associate { it.urlName.substringAfterLast('/') to it.size }.toMutableMap()
+        val cache = BookBackupCache(File(appCtx.cacheDir, "book-backup-index-v1.json"), GSON)
         val records = mutableListOf<BookFileRecord>()
         for (book in books) {
             coroutineContext.ensureActive()
             try {
                 val ext = requireNotNull(LocalBookLink.extension(book)) { "不支持的书籍格式" }
-                val record = LocalBookLink.open(book).use { BookFileRecord.measure(book.bookUrl, ext, it) }
+                val before = LocalBookLink.stamp(book)
+                val cached = cache.lookup(book.bookUrl, ext, before, sizes)
+                val record = cached ?: LocalBookLink.open(book).use {
+                    BookFileRecord.measure(book.bookUrl, ext, it)
+                }
                 if (sizes[record.fileName] != record.size) {
                     // Snapshot a single file only when it actually needs uploading. A SAF document
                     // can change between reads; don't publish different bytes under an old digest.
@@ -52,6 +61,8 @@ internal object LocalBookBackup {
                         temp.delete()
                     }
                 }
+                val after = if (cached != null || before == null) before else LocalBookLink.stamp(book)
+                cache.remember(record, before, after)
                 records.add(record)
             } catch (e: CancellationException) {
                 throw e
@@ -60,6 +71,12 @@ internal object LocalBookBackup {
             } catch (e: Exception) {
                 AppLog.put("原文件备份失败《${book.name}》：${e.localizedMessage}")
             }
+        }
+        coroutineContext.ensureActive()
+        try {
+            cache.save()
+        } catch (_: Exception) {
+            AppLog.put("无法保存原文件索引，下次备份将重新校验")
         }
         return records
     }

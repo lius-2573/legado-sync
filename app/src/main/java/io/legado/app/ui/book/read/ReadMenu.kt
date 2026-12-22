@@ -206,6 +206,8 @@ class ReadMenu @JvmOverloads constructor(
         brightnessBackground.setColor(ColorUtils.adjustAlpha(bgColor, 0.5f))
         llBrightness.background = brightnessBackground
         llBottomBg.setBackgroundColor(bgColor)
+        tvSyncStatus.setBackgroundColor(bgColor)
+        tvSyncStatus.setTextColor(textColor)
         fabSearch.backgroundTintList = bottomBackgroundList
         fabSearch.setColorFilter(textColor)
         fabAutoPage.backgroundTintList = bottomBackgroundList
@@ -536,6 +538,14 @@ class ReadMenu @JvmOverloads constructor(
 
     fun setSeekPage(seek: Int) {
         binding.seekReadPage.progress = seek
+    }
+
+    fun setSyncStatus(message: String?, resolve: OnClickListener? = null) = binding.tvSyncStatus.run {
+        if (text != message) text = message
+        isVisible = !message.isNullOrBlank()
+        setOnClickListener(resolve)
+        isClickable = resolve != null
+        isFocusable = isClickable
     }
 
     fun setAutoPage(autoPage: Boolean) = binding.run {

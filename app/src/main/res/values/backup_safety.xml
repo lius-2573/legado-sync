@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="backup_no_password">Sensitive settings skipped. Set a local password to include them.</string>
+    <string name="backup_encryption_error">Encryption failed. Affected settings were skipped.</string>
+    <string name="restore_dav_skipped">Could not decrypt or verify WebDAV settings. Local connection settings were kept.</string>
+    <string name="restore_background_error">Some reading backgrounds could not be restored. Check WebDAV and retry.</string>
+</resources>

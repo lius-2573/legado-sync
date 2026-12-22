@@ -6,7 +6,9 @@ data class BookProgress(
     val durChapterIndex: Int,
     val durChapterPos: Int,
     val durChapterTime: Long,
-    val durChapterTitle: String?
+    val durChapterTitle: String?,
+    // Old clients and existing WebDAV records omit this optional display label.
+    val deviceName: String? = null
 ) {
 
     constructor(book: Book) : this(

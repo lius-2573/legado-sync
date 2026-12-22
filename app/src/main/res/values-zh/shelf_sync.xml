@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="shelf_sync_action">同步全书架阅读进度</string>
+    <string name="shelf_sync_disabled">请先在 WebDAV 设置中开启阅读进度同步。</string>
+    <string name="shelf_sync_not_configured">请先配置 WebDAV。</string>
+    <string name="shelf_sync_running">正在同步全书架阅读进度…</string>
+    <string name="shelf_sync_result">已检查全书架，匹配到 %1$d 条有效云端进度</string>
+    <string name="shelf_sync_failed">书架进度同步失败，请检查网络和 WebDAV 设置。</string>
+    <string name="shelf_handoff_title">在本机继续阅读？</string>
+    <string name="shelf_handoff_message">你上次在「%2$s」阅读了《%1$s》。\n第 %3$d 章 · %4$s</string>
+    <string name="shelf_handoff_open">继续阅读</string>
+    <string name="shelf_handoff_changed">书籍或进度已变化，请从书架打开。</string>
+</resources>

@@ -12,21 +12,29 @@ internal object ProgressPolicy {
         a.durChapterPos == b.durChapterPos && a.name == b.name && a.author == b.author
 
     /** Newest first; repeated idle checks must not evict other positions. */
-    fun remember(history: List<BookProgress>, vararg points: BookProgress?): List<BookProgress> {
+    fun remember(
+        history: List<BookProgress>, vararg points: BookProgress?, limit: Int = 10
+    ): List<BookProgress> {
         val result = history.toMutableList()
         for (p in points) {
             if (p == null || p.durChapterIndex < 0 || p.durChapterPos !in 0 until Int.MAX_VALUE) continue
             result.removeAll { samePage(it, p) }
             result.add(0, p)
         }
-        return result.take(10)
+        return result.take(limit)
     }
+
+    /** Saves capture wall time before entering the reader executor, not when record() runs. */
+    fun canQueue(time: Long, queued: Long?, restoredAt: Long?): Boolean =
+        time > 0 && (queued == null || time >= queued) && (restoredAt == null || time > restoredAt)
 
     /** A wake-up edit is not evidence that the reader wanted to undo unseen cloud progress. */
     fun guard(
         action: Action, local: BookProgress, remote: BookProgress?, seen: Long,
-        explicit: Boolean, blocked: Boolean
+        explicit: Boolean, blocked: Boolean, restored: Boolean = false
     ): Action {
+        // Neither a later page turn nor an explicit jump consents to replacing the other copy.
+        if (restored && remote != null && !samePage(local, remote)) return Action.CONFLICT
         if (blocked && (remote == null || !samePage(local, remote))) return Action.CONFLICT
         if (action != Action.PUSH || remote == null || explicit) return action
         val behind = local.durChapterIndex < remote.durChapterIndex ||
@@ -36,14 +44,18 @@ internal object ProgressPolicy {
     }
 
     fun decode(gson: Gson, json: String, local: BookProgress): BookProgress {
-        // Gson silently defaults absent primitive fields to zero (the start of the book).
-        val obj = gson.fromJson(json, JsonObject::class.java)
-        check(obj != null && obj.has("durChapterIndex") && obj.has("durChapterPos") &&
-            !obj["durChapterIndex"].isJsonNull && !obj["durChapterPos"].isJsonNull) { "云端进度不完整" }
-        val p = gson.fromJson(obj, BookProgress::class.java)
-        check(p.name == local.name && p.author == local.author && p.durChapterIndex >= 0 &&
-            p.durChapterPos in 0 until Int.MAX_VALUE && p.durChapterTime > 0) { "云端进度无效" }
-        return p
+        // Don't let the app's permissive numeric adapters coerce bad fields to the first page.
+        val obj = checkNotNull(gson.fromJson(json, JsonObject::class.java)) { "云端进度不完整" }
+        fun text(key: String) = obj[key]?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }?.asString
+        fun number(key: String) = obj[key]?.takeIf { it.isJsonPrimitive }?.asString?.toLongOrNull()
+        val index = number("durChapterIndex")
+        val pos = number("durChapterPos")
+        val time = number("durChapterTime")
+        check(text("name") == local.name && text("author") == local.author &&
+            index != null && index in 0L until Int.MAX_VALUE.toLong() &&
+            pos != null && pos in 0L until Int.MAX_VALUE.toLong() && time != null && time > 0) { "云端进度无效" }
+        return BookProgress(local.name, local.author, index.toInt(), pos.toInt(), time,
+            text("durChapterTitle"), text("deviceName"))
     }
 
     fun decide(

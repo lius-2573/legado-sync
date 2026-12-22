@@ -1,6 +1,5 @@
 package io.legado.app.lib.webdav
 
-import android.annotation.SuppressLint
 import android.net.Uri
 import io.legado.app.constant.AppLog
 import io.legado.app.exception.NoStackTraceException
@@ -10,6 +9,7 @@ import io.legado.app.help.http.text
 import io.legado.app.model.analyzeRule.AnalyzeUrl
 import io.legado.app.model.analyzeRule.CustomUrl
 import io.legado.app.utils.*
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers.IO
 import kotlinx.coroutines.withContext
 import okhttp3.Interceptor
@@ -22,14 +22,12 @@ import org.jsoup.Jsoup
 import org.jsoup.parser.Parser
 import java.io.File
 import java.io.FileOutputStream
+import java.io.IOException
 import java.io.InputStream
 import java.net.MalformedURLException
 import java.net.URL
 import java.net.URLDecoder
 import java.net.URLEncoder
-import java.time.LocalDateTime
-import java.time.ZoneOffset
-import java.time.format.DateTimeFormatter
 import java.util.concurrent.TimeUnit
 
 @Suppress("unused", "MemberVisibilityCanBePrivate")
@@ -45,8 +43,7 @@ open class WebDav(
             return WebDav(path, authorization)
         }
 
-        @SuppressLint("DateTimeFormatter")
-        private val dateTimeFormatter = DateTimeFormatter.RFC_1123_DATE_TIME
+        private val versions = DavVersionCache<Version>()
 
         // 指定返回哪些属性
         @Language("xml")
@@ -97,7 +94,14 @@ open class WebDav(
                     .header(authorization.name, authorization.data)
                     .build()
             }
-            chain.proceed(request)
+            try {
+                chain.proceed(request)
+            } finally {
+                // Also invalidate on a lost PUT response: the server may have committed it.
+                if (chain.connection() == null && (request.method == "PUT" || request.method == "DELETE")) {
+                    httpUrl?.let { versions.invalidate(authorization, it) }
+                }
+            }
         }
         okHttpClient.newBuilder().run {
             callTimeout(0, TimeUnit.SECONDS)
@@ -111,30 +115,54 @@ open class WebDav(
     /** Only a real 404 permits creation. Never treat a failed GET as an empty file. */
     internal data class Version(val json: String, val etag: String?, val modified: String?)
 
-    internal suspend fun readVersion(): Version? {
+    private suspend inline fun <T> davRequest(block: () -> T): T = try {
+        block()
+    } catch (_: IOException) {
+        error("WebDAV 网络连接失败，请检查网络或服务器")
+    }
+
+    internal suspend fun readVersion(): Version? = davRequest {
         val target = requireNotNull(httpUrl)
-        return webDavClient.newCallResponse {
+        val snapshot = versions.snapshot(authorization, target)
+        val cached = snapshot.value
+        webDavClient.newCallResponse {
             url(target)
             header("Cache-Control", "no-cache")
+            // Last-Modified has only second precision; it cannot validate a fast-changing position.
+            cached?.etag?.let { header("If-None-Match", it) }
         }.use {
-            if (it.code == 404) return@use null
-            check(it.code == 200) { "GET HTTP ${it.code}" }
-            Version(requireNotNull(it.body).string(), it.header("ETag"), it.header("Last-Modified"))
+            when (it.code) {
+                404 -> {
+                    versions.invalidate(authorization, target)
+                    null
+                }
+                304 -> {
+                    check(cached != null && versions.isCurrent(authorization, target, snapshot) &&
+                        (it.header("ETag") ?: cached.etag) == cached.etag) {
+                        "无法核对 WebDAV 缓存版本"
+                    }
+                    cached
+                }
+                200 -> {
+                    val body = requireNotNull(it.body)
+                    check(!body.source().request(64 * 1024L + 1)) { "云端进度文件过大" }
+                    val version = Version(body.string(), it.header("ETag"), it.header("Last-Modified"))
+                    versions.store(target, snapshot, version.takeIf { v -> DavProtocol.strongETag(v.etag) != null })
+                    version
+                }
+                else -> throw DavHttpFailure(it.code)
+            }
         }
     }
 
-    internal suspend fun writeVersion(json: String, old: Version?) {
+    internal suspend fun writeVersion(json: String, old: Version?) = davRequest {
         val target = requireNotNull(httpUrl)
+        val (key, value) = DavProtocol.writeCondition(old != null, old?.etag, old?.modified)
         webDavClient.newCallResponse {
             url(target)
-            when {
-                old == null -> header("If-None-Match", "*")
-                old.etag != null && !old.etag.startsWith("W/") -> header("If-Match", old.etag)
-                old.modified != null -> header("If-Unmodified-Since", old.modified)
-                else -> error("缺少 WebDAV 文件版本，暂停覆盖")
-            }
+            header(key, value)
             put(json.toRequestBody("application/json".toMediaType()))
-        }.use { check(it.code in listOf(200, 201, 204)) { "PUT HTTP ${it.code}" } }
+        }.use { if (it.code !in listOf(200, 201, 204)) throw DavHttpFailure(it.code) }
     }
 
     /**
@@ -178,7 +206,7 @@ open class WebDav(
         } else {
             String.format(DIR, requestProps.toString() + "\n")
         }
-        val url = httpUrl ?: return null
+        val url = checkNotNull(httpUrl) { "WebDAV 目录地址无效" }
         return webDavClient.newCallResponse {
             url(url)
             addHeader("Depth", depth.toString())
@@ -186,9 +214,10 @@ open class WebDav(
             // 注意：尽量手动指定需要返回的属性。若返回全部属性，可能后由于Prop.java里没有该属性名，而崩溃。
             val requestBody = requestPropsStr.toRequestBody("text/plain".toMediaType())
             method("PROPFIND", requestBody)
-        }.apply {
-            checkResult(this)
-        }.body?.text()
+        }.use {
+            if (!it.isSuccessful) throw DavHttpFailure(it.code)
+            it.body?.text() ?: error("WebDAV 未返回目录")
+        }
     }
 
     /**
@@ -202,39 +231,37 @@ open class WebDav(
             Jsoup.parse(s)
         }
         val ns = document.findNSPrefix("DAV:")
-        val elements = document.findNS("response", ns)
+        // Also accept the default DAV namespace (no explicit d: prefix).
+        fun org.jsoup.nodes.Element.dav(tag: String) =
+            if (ns.isEmpty()) getElementsByTag(tag) else findNS(tag, ns)
+        check(document.dav("multistatus").isNotEmpty()) { "无效的 WebDAV 目录响应" }
+        val elements = document.dav("response")
         val urlStr = httpUrl ?: return list
         val baseUrl = NetworkUtils.getBaseUrl(urlStr)
         for (element in elements) {
             //依然是优化支持 caddy 自建的 WebDav ，其目录后缀都为“/”, 所以删除“/”的判定，不然无法获取该目录项
-            val href = element.findNS("href", ns)[0].text().replace("+", "%2B")
-            val hrefDecode = URLDecoder.decode(href, "UTF-8")
-            val fileName = hrefDecode.removeSuffix("/").substringAfterLast("/")
+            val href = element.dav("href").firstOrNull()?.text()?.replace("+", "%2B") ?: continue
             val webDavFile: WebDav
             try {
+                val hrefDecode = URLDecoder.decode(href, "UTF-8")
+                val fileName = hrefDecode.removeSuffix("/").substringAfterLast("/")
                 val urlName = hrefDecode.ifEmpty {
                     url.file.replace("/", "")
                 }
                 val displayName = element
-                    .findNS("displayname", ns)
+                    .dav("displayname")
                     .firstOrNull()?.text()?.takeIf { it.isNotEmpty() } ?: fileName
                 val contentType = element
-                    .findNS("getcontenttype", ns)
+                    .dav("getcontenttype")
                     .firstOrNull()?.text().orEmpty()
                 val resourceType = element
-                    .findNS("resourcetype", ns)
+                    .dav("resourcetype")
                     .firstOrNull()?.html()?.trim().orEmpty()
                 val size = kotlin.runCatching {
-                    element.findNS("getcontentlength", ns)
+                    element.dav("getcontentlength")
                         .firstOrNull()?.text()?.toLong() ?: 0
                 }.getOrDefault(0)
-                val lastModify: Long = kotlin.runCatching {
-                    element.findNS("getlastmodified", ns)
-                        .firstOrNull()?.text()?.let {
-                            LocalDateTime.parse(it, dateTimeFormatter)
-                                .toInstant(ZoneOffset.of("+8")).toEpochMilli()
-                        }
-                }.getOrNull() ?: 0
+                val lastModify = DavProtocol.modifiedMillis(element.dav("getlastmodified").firstOrNull()?.text()) ?: 0L
                 val fullURL = NetworkUtils.getAbsoluteURL(baseUrl, hrefDecode)
                 webDavFile = WebDavFile(
                     fullURL,
@@ -249,6 +276,9 @@ open class WebDav(
                 list.add(webDavFile)
             } catch (e: MalformedURLException) {
                 e.printOnDebug()
+            } catch (e: IllegalArgumentException) {
+                // A single malformed href must not hide all later files in the collection.
+                e.printOnDebug()
             }
         }
         return list
@@ -257,51 +287,59 @@ open class WebDav(
     /**
      * 文件是否存在
      */
-    suspend fun exists(): Boolean {
-        val url = httpUrl ?: return false
-        return kotlin.runCatching {
-            return webDavClient.newCallResponse {
-                url(url)
-                addHeader("Depth", "0")
-                val requestBody = EXISTS.toRequestBody("application/xml".toMediaType())
-                method("PROPFIND", requestBody)
-            }.use { it.isSuccessful }
-        }.getOrDefault(false)
+    suspend fun exists(): Boolean = davRequest {
+        webDavClient.newCallResponse {
+            url(requireNotNull(httpUrl))
+            header("Depth", "0")
+            method("PROPFIND", EXISTS.toRequestBody("application/xml".toMediaType()))
+        }.use {
+            when (it.code) {
+                207 -> true
+                200 -> {
+                    // Login redirects can end on an HTML page with HTTP 200.
+                    check(it.body?.string()?.contains("multistatus", ignoreCase = true) == true) {
+                        "未收到 WebDAV 目录，请检查服务器地址和登录状态"
+                    }
+                    true
+                }
+                404 -> false
+                else -> throw DavHttpFailure(it.code)
+            }
+        }
     }
 
     /**
      * 检查用户名密码是否有效
      */
-    suspend fun check(): Boolean {
-        return kotlin.runCatching {
-            webDavClient.newCallResponse {
-                url(url)
-                addHeader("Depth", "0")
-                val requestBody = EXISTS.toRequestBody("application/xml".toMediaType())
-                method("PROPFIND", requestBody)
-            }.use { it.code != 401 }
-        }.getOrDefault(true)
+    suspend fun check(): Boolean = try {
+        exists()
+        true // a missing folder is not an authentication failure
+    } catch (e: DavHttpFailure) {
+        if (e.code == 401 || e.code == 403) false else throw e
+    }
+
+    internal suspend fun ensureDirectory() = davRequest {
+        if (exists()) return@davRequest
+        val status = webDavClient.newCallResponse {
+            url(requireNotNull(httpUrl))
+            method("MKCOL", null)
+        }.use { it.code }
+        // Another device may have created it between PROPFIND and MKCOL.
+        if (status !in listOf(200, 201, 204) && !(status == 405 && exists())) throw DavHttpFailure(status)
     }
 
     /**
      * 根据自己的URL，在远程处创建对应的文件夹
      * @return 是否创建成功
      */
-    suspend fun makeAsDir(): Boolean {
-        val url = httpUrl ?: return false
-        //防止报错
-        return kotlin.runCatching {
-            if (!exists()) {
-                webDavClient.newCallResponse {
-                    url(url)
-                    method("MKCOL", null)
-                }.use {
-                    checkResult(it)
-                }
-            }
-        }.onFailure {
-            AppLog.put("WebDav创建目录失败\n${it.localizedMessage}", it)
-        }.isSuccess
+    suspend fun makeAsDir(): Boolean = try {
+        ensureDirectory()
+        true
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        AppLog.put("WebDAV 创建目录失败：${e.localizedMessage}")
+        false
     }
 
     /**

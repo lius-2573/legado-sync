@@ -14,6 +14,7 @@ import androidx.core.view.postDelayed
 import androidx.fragment.app.Fragment
 import androidx.fragment.app.FragmentManager
 import androidx.fragment.app.FragmentStatePagerAdapter
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.viewpager.widget.ViewPager
 import com.google.android.material.bottomnavigation.BottomNavigationView
@@ -25,7 +26,6 @@ import io.legado.app.constant.EventBus
 import io.legado.app.constant.PreferKey
 import io.legado.app.databinding.ActivityMainBinding
 import io.legado.app.databinding.DialogEditTextBinding
-import io.legado.app.help.AppWebDav
 import io.legado.app.help.book.BookHelp
 import io.legado.app.help.config.AppConfig
 import io.legado.app.help.config.LocalConfig
@@ -37,6 +37,7 @@ import io.legado.app.lib.theme.elevation
 import io.legado.app.lib.theme.primaryColor
 import io.legado.app.service.BaseReadAloudService
 import io.legado.app.ui.about.CrashLogsDialog
+import io.legado.app.ui.book.read.ReadBookActivity
 import io.legado.app.ui.config.showRestoreModeDialog
 import io.legado.app.ui.main.bookshelf.BaseBookshelfFragment
 import io.legado.app.ui.main.bookshelf.style1.BookshelfFragment1
@@ -47,9 +48,7 @@ import io.legado.app.ui.main.rss.RssFragment
 import io.legado.app.ui.widget.dialog.TextDialog
 import io.legado.app.utils.*
 import io.legado.app.utils.viewbindingdelegate.viewBinding
-import kotlinx.coroutines.Dispatchers.IO
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import kotlin.coroutines.resume
 import kotlin.coroutines.suspendCoroutine
 
@@ -143,11 +142,9 @@ class MainActivity : VMBaseActivity<ActivityMainBinding, MainViewModel>(),
             upVersion()
             //设置本地密码
             setLocalPassword()
-            notifyAppCrash()
-            //备份同步
-            backupSync()
-            //启动检查应用更新
-            AppUpdate.checkOnStartup(this@MainActivity)
+            if (savedInstanceState == null) {
+                lifecycleScope.launch { startupSync() }
+            }
             //自动更新书籍
             val isAutoRefreshedBook = savedInstanceState?.getBoolean("isAutoRefreshedBook") ?: false
             if (AppConfig.autoRefreshBook && !isAutoRefreshedBook) {
@@ -279,9 +276,6 @@ class MainActivity : VMBaseActivity<ActivityMainBinding, MainViewModel>(),
     }
 
     private fun notifyAppCrash() {
-        if (!LocalConfig.appCrash || BuildConfig.DEBUG) {
-            return
-        }
         LocalConfig.appCrash = false
         alert(getString(R.string.draw), "检测到阅读发生了崩溃，是否打开崩溃日志以便报告问题？") {
             yesButton {
@@ -291,20 +285,52 @@ class MainActivity : VMBaseActivity<ActivityMainBinding, MainViewModel>(),
         }
     }
 
-    /**
-     * 备份同步
-     */
-    private fun backupSync() {
-        lifecycleScope.launch {
-            val lastBackupFile =
-                withContext(IO) { AppWebDav.lastBackUp().getOrNull() } ?: return@launch
-            if (lastBackupFile.lastModify - LocalConfig.lastBackup > DateUtils.MINUTE_IN_MILLIS) {
-                LocalConfig.lastBackup = lastBackupFile.lastModify
-                val title = getString(R.string.restore_newer_backup, lastBackupFile.displayName)
-                showRestoreModeDialog(title) { mode ->
-                    viewModel.restoreWebDav(lastBackupFile.displayName, mode)
-                }
+    private fun canShowPrompt() = !isFinishing && !isDestroyed && hasWindowFocus() &&
+        lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) && !supportFragmentManager.isStateSaved
+
+    // Give crash reporting and restoration priority; show at most one of these startup dialogs.
+    private suspend fun startupSync() {
+        val sync = viewModel.shelfSync
+        if (LocalConfig.appCrash && !BuildConfig.DEBUG) {
+            notifyAppCrash()
+            sync.startup(allowHandoff = false)
+            return
+        }
+        val backup = sync.newerBackup()
+        if (backup != null) {
+            if (!canShowPrompt()) {
+                sync.startup(allowHandoff = false)
+                return
             }
+            val title = getString(R.string.restore_newer_backup, backup.name)
+            showRestoreModeDialog(title, onCancel = {
+                sync.startup(allowHandoff = false)
+            }) { mode -> viewModel.restoreWebDav(backup, mode) }
+            sync.shown(backup)
+            return
+        }
+        val handoff = sync.startup(allowHandoff = true)?.await()
+        if (handoff == null) {
+            AppUpdate.checkOnStartup(this)
+        } else if (canShowPrompt()) {
+            val p = handoff.progress
+            val whenRead = DateUtils.getRelativeTimeSpanString(p.durChapterTime)
+            val message = getString(R.string.shelf_handoff_message, p.name,
+                handoff.device, p.durChapterIndex + 1, whenRead)
+            alert(getString(R.string.shelf_handoff_title), message) {
+                positiveButton(R.string.shelf_handoff_open) {
+                    lifecycleScope.launch {
+                        val url = sync.confirm(handoff)
+                        if (url == null) {
+                            toastOnUi(R.string.shelf_handoff_changed)
+                        } else if (!isFinishing && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+                            startActivity<ReadBookActivity> { putExtra("bookUrl", url) }
+                        }
+                    }
+                }
+                cancelButton()
+            }
+            sync.shown(handoff)
         }
     }
 

@@ -47,6 +47,7 @@ import java.util.concurrent.Executors
 import kotlin.math.min
 
 class MainViewModel(application: Application) : BaseViewModel(application) {
+    internal val shelfSync = ShelfSync(application, viewModelScope)
     private var threadCount = AppConfig.threadCount
     private var poolSize = min(threadCount, AppConst.MAX_THREAD)
     private var upTocPool = Executors.newFixedThreadPool(poolSize).asCoroutineDispatcher()
@@ -240,10 +241,12 @@ class MainViewModel(application: Application) : BaseViewModel(application) {
         }
     }
 
-    fun restoreWebDav(name: String, mode: RestoreMode) {
+    internal fun restoreWebDav(backup: ShelfSync.RemoteBackup, mode: RestoreMode) {
         execute {
-            AppWebDav.restoreWebDav(name, mode)
+            check(backup.account == AppWebDav.accountKey)
+            AppWebDav.restoreWebDav(backup.name, mode)
         }.onError {
+            shelfSync.restoreFailed(backup)
             AppLog.put("WebDAV 恢复失败", it)
             context.toastOnUi(R.string.restore_fail)
         }

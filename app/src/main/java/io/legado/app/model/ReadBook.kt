@@ -34,7 +34,6 @@ import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
@@ -46,8 +45,8 @@ import kotlin.math.min
 
 @Suppress("MemberVisibilityCanBePrivate")
 object ReadBook : CoroutineScope by MainScope() {
-    var book: Book? = null
-    var callBack: CallBack? = null
+    @Volatile var book: Book? = null
+    @Volatile var callBack: CallBack? = null
     var inBookshelf = false
     var tocChanged = false
     var chapterSize = 0
@@ -89,6 +88,13 @@ object ReadBook : CoroutineScope by MainScope() {
     var contentProcessor: ContentProcessor? = null
     val downloadScope = CoroutineScope(SupervisorJob() + IO)
     val executor = globalExecutor
+
+    // The last Book stays cached after the reader closes. Only a live reader owns its position.
+    fun isInUse(progress: BookProgress): Boolean {
+        val current = book ?: return false
+        return current.name == progress.name && current.author == progress.author &&
+            (callBack != null || BaseReadAloudService.isRun)
+    }
 
     //暂时保存跳转前进度
     fun saveCurrentBookProcess() {
@@ -139,7 +145,7 @@ object ReadBook : CoroutineScope by MainScope() {
         } else {
             chapterSize
         }
-        if (durChapterIndex != book.durChapterIndex || tocChanged) {
+        if (durChapterIndex != book.durChapterIndex || durChapterPos != book.durChapterPos || tocChanged) {
             durChapterIndex = book.durChapterIndex
             durChapterPos = book.durChapterPos
             clearTextChapter()
@@ -195,11 +201,13 @@ object ReadBook : CoroutineScope by MainScope() {
     }
 
     fun uploadProgress() {
-        book?.let {
-            launch(IO) {
-                AppWebDav.uploadBookProgress(it)
-                ensureActive()
-                it.update()
+        val current = book ?: return
+        if (!AppConfig.syncBookProgress) return
+        val auth = AppWebDav.authorization ?: return
+        // Wait for queued page saves, but do not cancel an exit upload when the view is destroyed.
+        executor.execute {
+            Coroutine.async {
+                if (auth === AppWebDav.authorization) AppWebDav.uploadBookProgress(current)
             }
         }
     }
@@ -794,11 +802,15 @@ object ReadBook : CoroutineScope by MainScope() {
         val index = durChapterIndex
         val position = durChapterPos
         val time = cloud?.durChapterTime ?: System.currentTimeMillis()
+        val account = if (AppConfig.syncBookProgress) AppWebDav.accountKey else null
         executor.execute {
             book.lastCheckCount = 0
             val chapterChanged = book.durChapterIndex != index
             val moved = chapterChanged || book.durChapterPos != position
-            book.durChapterTime = time
+            // Opening or pausing at the same position is not a new edit on another device.
+            if (moved || explicitJump || cloud != null || account == null) {
+                book.durChapterTime = time
+            }
             book.durChapterIndex = index
             book.durChapterPos = position
             if (!pageChanged || chapterChanged) {
@@ -809,8 +821,12 @@ object ReadBook : CoroutineScope by MainScope() {
                     )
                 }
             }
-            if (cloud == null && moved && AppConfig.timedProgressSync) {
-                ProgressSync.record(BookProgress(book), chapterChanged, explicitJump)
+            if (cloud == null && moved && account != null && account == AppWebDav.accountKey) {
+                if (AppConfig.timedProgressSync) {
+                    ProgressSync.record(BookProgress(book), chapterChanged, explicitJump)
+                } else if (explicitJump && AppConfig.syncBookProgress) {
+                    AppWebDav.markExplicitJump(book)
+                }
             }
             appDb.bookDao.update(book)
         }

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="backup_no_password">已跳过敏感配置。如需备份，请先设置本地密码。</string>
+    <string name="backup_encryption_error">加密失败，已跳过受影响的敏感配置。</string>
+    <string name="restore_dav_skipped">无法解密或核对 WebDAV 配置，已保留本机连接设置。</string>
+    <string name="restore_background_error">部分阅读背景未能恢复，请检查 WebDAV 后重试。</string>
+</resources>

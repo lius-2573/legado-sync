@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="shelf_sync_action">Sync reading progress for all books</string>
+    <string name="shelf_sync_disabled">Enable reading progress sync in WebDAV settings first.</string>
+    <string name="shelf_sync_not_configured">Set up WebDAV first.</string>
+    <string name="shelf_sync_running">Syncing reading progress for all books…</string>
+    <string name="shelf_sync_result">Bookshelf checked. Matching cloud records: %1$d</string>
+    <string name="shelf_sync_failed">Could not sync the bookshelf. Check your connection and WebDAV settings.</string>
+    <string name="shelf_handoff_title">Continue reading on this device?</string>
+    <string name="shelf_handoff_message">You last read %1$s on %2$s.\nChapter %3$d · %4$s</string>
+    <string name="shelf_handoff_open">Continue reading</string>
+    <string name="shelf_handoff_changed">The book or reading progress has changed. Open the book from your shelf.</string>
+</resources>

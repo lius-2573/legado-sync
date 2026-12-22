@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="restore_preview_option">Reading progress only\nReview changes first. Only newer progress that moves forward is selected by default. Layout and settings stay unchanged.</string>
+    <string name="restore_preview_title">Selected %1$d/%2$d · Unmatched %3$d</string>
+    <string name="restore_preview_row">%1$s · %2$s\n%3$s\nDevice: %4$s\nBackup: %5$s</string>
+    <string name="restore_preview_location">Ch. %1$d %2$s · Pos. %3$d · %4$s</string>
+    <string name="restore_preview_newer">Newer backup</string>
+    <string name="restore_preview_rollback">Not newer or moves backward · Force restore required</string>
+    <string name="restore_preview_same">Same position · Skipped</string>
+    <string name="restore_preview_missing">No matching title and author on this shelf</string>
+    <string name="restore_preview_range">Chapter outside the local table of contents · Skipped</string>
+    <string name="restore_preview_busy">Open in reader or read aloud · Skipped</string>
+    <string name="restore_clear_selection">Clear all</string>
+    <string name="restore_force">Force restore</string>
+    <string name="restore_force_warning">For %1$d selected book(s), the backup is not newer or goes back to an earlier position. Overwrite local progress? You can undo the last progress restore in Backup and restore.</string>
+    <string name="restore_selected_result">Restored %1$d · Skipped %2$d. Undo in Backup and restore.</string>
+    <string name="restore_all_skipped">Skipped %1$d. No local progress was changed.</string>
+    <string name="restore_undo_none">No reading progress restore to undo.</string>
+    <string name="restore_undo_confirm">Undo the progress restore from %1$s for %2$d book(s)? Books in use, replaced books and progress changed since then will be skipped.</string>
+    <string name="restore_undo_result">Undone for %1$d · Skipped %2$d.</string>
+</resources>

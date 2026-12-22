@@ -828,7 +828,7 @@
     <string name="progress_sync_status">Reading progress sync status</string>
     <string name="progress_sync_no_status">No sync activity yet</string>
     <string name="progress_sync_never">Never</string>
-    <string name="progress_sync_details">%1$s\nLast successful sync: %2$s\nTap to view the app log</string>
+    <string name="progress_sync_details">%1$s\nLast successful sync: %2$s\nTap to view the sync log</string>
     <string name="create_bookmark_error">Failed to create bookmark</string>
     <string name="single_url">Single URL</string>
     <string name="export_bookshelf">Export the list of books</string>

@@ -14,24 +14,31 @@ import io.legado.app.model.analyzeRule.CustomUrl
 import io.legado.app.model.localBook.LocalBook
 import io.legado.app.utils.NetworkUtils
 import io.legado.app.utils.isContentScheme
-import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 class RemoteBookWebDav(
     val rootBookUrl: String,
     val authorization: Authorization,
-    val serverID: Long? = null
+    val serverID: Long? = null,
+    private val prepareRoot: (suspend () -> Unit)? = null
 ) : RemoteBookManager() {
 
-    init {
-        runBlocking {
-            WebDav(rootBookUrl, authorization).makeAsDir()
-        }
+    private val directoryLock = Mutex()
+    private var initialized = false
+
+    private suspend fun ensureRoot() = directoryLock.withLock {
+        prepareRoot?.let { return@withLock it() }
+        if (initialized) return@withLock
+        WebDav(rootBookUrl, authorization).ensureDirectory()
+        initialized = true
     }
 
 
     @Throws(Exception::class)
     override suspend fun getRemoteBookList(path: String): MutableList<RemoteBook> {
         if (!NetworkUtils.isAvailable()) throw NoStackTraceException("网络不可用")
+        if (path == rootBookUrl) ensureRoot()
         val remoteBooks = mutableListOf<RemoteBook>()
         //读取文件列表
         val remoteWebDavFileList: List<WebDavFile> = WebDav(path, authorization).listFiles()
@@ -67,6 +74,7 @@ class RemoteBookWebDav(
 
     override suspend fun upload(book: Book) {
         if (!NetworkUtils.isAvailable()) throw NoStackTraceException("网络不可用")
+        ensureRoot()
         val localBookUri = Uri.parse(book.bookUrl)
         val putUrl = "$rootBookUrl${book.originName}"
         val webDav = WebDav(putUrl, authorization)

@@ -1,0 +1,23 @@
+<resources>
+    <string name="sync_device_options">本机同步设置</string>
+    <string name="sync_adaptive">闲置时降低同步频率</string>
+    <string name="sync_adaptive_hint">长时间不翻页时减少检查，继续阅读后恢复设定间隔</string>
+    <string name="sync_history_capacity">每本书保留的进度历史条数</string>
+    <string name="sync_reader_status">在阅读菜单显示同步状态</string>
+    <string name="sync_defer_conflicts">冲突时仅在菜单提醒</string>
+    <string name="sync_defer_hint">遇到冲突暂停覆盖，不弹窗打断阅读。点阅读菜单中的「同步阅读进度」处理。</string>
+    <string name="sync_handoff_option">启动时提示接着读</string>
+    <string name="sync_handoff_hint">检查 WebDAV 书架进度，提示其他设备最近阅读的书。请给各设备设置不同名称。</string>
+    <string name="sync_backup_prompt">启动时提示较新的云端备份</string>
+    <string name="sync_device_at">%1$s · %2$s</string>
+    <string name="sync_unknown_device">未知设备</string>
+    <string name="sync_undo_restore">撤销上次进度恢复</string>
+    <string name="sync_undo_restore_hint">使用本机在「仅恢复阅读进度」前保存的快照</string>
+    <string name="sync_retry">立即重试同步</string>
+    <string name="sync_retry_hint">检查 WebDAV 并重试待传进度。未开启定时同步时，核对书架进度。</string>
+    <string name="sync_retrying">正在检查 WebDAV…</string>
+    <string name="sync_retry_failed">请检查网络和 WebDAV 设置</string>
+    <string name="sync_retry_started">已连接，已请求同步</string>
+    <string name="sync_journal_title">同步日志 · 最近 80 条</string>
+    <string name="sync_log_clear">清空日志</string>
+</resources>

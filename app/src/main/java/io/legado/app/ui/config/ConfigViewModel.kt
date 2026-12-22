@@ -6,19 +6,46 @@ import io.legado.app.R
 import io.legado.app.base.BaseViewModel
 import io.legado.app.data.appDb
 import io.legado.app.help.AppWebDav
+import io.legado.app.help.ProgressSync
+import io.legado.app.help.SyncDiagnostics
 import io.legado.app.help.book.BookHelp
+import io.legado.app.help.config.AppConfig
 import io.legado.app.utils.FileUtils
 import io.legado.app.utils.restart
 import io.legado.app.utils.toastOnUi
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import splitties.init.appCtx
 
 class ConfigViewModel(application: Application) : BaseViewModel(application) {
 
+    private var retrying = false
+
     fun upWebDavConfig() {
+        SyncDiagnostics.refresh()
         execute {
             AppWebDav.upConfig()
         }
+    }
+
+    fun retrySync() {
+        if (retrying || !AppConfig.syncBookProgress) return
+        retrying = true
+        SyncDiagnostics.report(context.getString(R.string.sync_retrying))
+        execute {
+            AppWebDav.checkConnection()
+            if (AppConfig.timedProgressSync) {
+                SyncDiagnostics.report(context.getString(R.string.sync_retry_started))
+                ProgressSync.retryNow()
+            } else {
+                AppWebDav.syncShelfProgress()
+            }
+        }.onError {
+            if (it !is CancellationException) {
+                val reason = (it as? IllegalStateException)?.message
+                SyncDiagnostics.report(reason ?: context.getString(R.string.sync_retry_failed))
+            }
+        }.onFinally { retrying = false }
     }
 
     fun clearCache() {

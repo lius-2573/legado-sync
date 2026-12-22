@@ -25,8 +25,6 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import splitties.init.appCtx
 import java.io.File
-import java.io.FileInputStream
-import java.io.FileOutputStream
 import java.text.SimpleDateFormat
 import java.util.*
 import java.util.concurrent.TimeUnit
@@ -115,8 +113,10 @@ object Backup {
     }
 
     private suspend fun backupLocked(context: Context, path: String?): String {
-        val aes = BackupAES()
+        val password = LocalConfig.password
+        val secrets = BackupSecrets(password) { key, text -> BackupAES(key).encryptBase64(text) }
         FileUtils.delete(backupPath)
+        check(File(backupPath).mkdirs()) { "无法初始化备份临时目录" }
         val books = appDb.bookDao.all
         writeListToJson(books, "bookshelf.json", backupPath)
         val messages = mutableListOf<String>()
@@ -148,13 +148,9 @@ object Backup {
         writeListToJson(appDb.httpTTSDao.all, "httpTTS.json", backupPath)
         writeListToJson(appDb.keyboardAssistsDao.all, "keyboardAssists.json", backupPath)
         writeListToJson(appDb.dictRuleDao.all, "dictRule.json", backupPath)
-        GSON.toJson(appDb.serverDao.all).let { json ->
-            aes.runCatching {
-                encryptBase64(json)
-            }.getOrDefault(json).let {
-                FileUtils.createFileIfNotExist(backupPath + File.separator + "servers.json")
-                    .writeText(it)
-            }
+        val servers = appDb.serverDao.all
+        if (servers.isNotEmpty()) {
+            secrets.protect(GSON.toJson(servers))?.let { File(backupPath, "servers.json").writeText(it) }
         }
         coroutineContext.ensureActive()
         GSON.toJson(ReadBookConfig.configList).let {
@@ -174,28 +170,11 @@ object Backup {
                 .writeText(GSON.toJson(it))
         }
         coroutineContext.ensureActive()
-        appCtx.getSharedPreferences(backupPath, "config")?.let { sp ->
-            val edit = sp.edit()
-            appCtx.defaultSharedPreferences.all.forEach { (key, value) ->
-                if (BackupConfig.keyIsNotIgnore(key)) {
-                    when (key) {
-                        PreferKey.webDavPassword -> {
-                            edit.putString(key, aes.runCatching {
-                                encryptBase64(value.toString())
-                            }.getOrDefault(value.toString()))
-                        }
-
-                        else -> when (value) {
-                            is Int -> edit.putInt(key, value)
-                            is Boolean -> edit.putBoolean(key, value)
-                            is Long -> edit.putLong(key, value)
-                            is Float -> edit.putFloat(key, value)
-                            is String -> edit.putString(key, value)
-                        }
-                    }
-                }
-            }
-            edit.commit()
+        val values = appCtx.defaultSharedPreferences.all.filterKeys(BackupConfig::keyIsNotIgnore)
+        BackupPreferences.write(File(backupPath, "config.xml"), secrets.preferences(values))
+        if (secrets.skipped) {
+            messages.add(context.getString(if (password.isNullOrBlank()) R.string.backup_no_password
+                else R.string.backup_encryption_error))
         }
         coroutineContext.ensureActive()
         val zipFileName = getNowZipFileName()
@@ -204,7 +183,6 @@ object Backup {
             paths[i] = backupPath + File.separator + paths[i]
         }
         FileUtils.delete(zipFilePath)
-        FileUtils.delete(zipFilePath.replace("tmp_", ""))
         val backupFileName = if (AppConfig.onlyLatestBackup) {
             "backup.zip"
         } else {
@@ -250,21 +228,16 @@ object Backup {
         check(localOk || remoteOk) { messages.joinToString("\n") }
         if (remoteOk || !AppConfig.backupLocalBooks) LocalConfig.lastBackup = System.currentTimeMillis()
         coroutineContext.ensureActive()
-        ReadBookConfig.getAllPicBgStr().map {
-            if (it.contains(File.separator)) {
-                File(it)
-            } else {
-                appCtx.externalFiles.getFile("bg", it)
-            }
-        }.let {
-            if (remoteOk) try {
-                AppWebDav.upBgs(it.toTypedArray())
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                AppLog.put("背景图片上传失败：${e.localizedMessage}")
-                messages.add(context.getString(R.string.backup_bg_error))
-            }
+        if (remoteOk) try {
+            val directory = File(appCtx.externalFiles.canonicalFile, "bg")
+            val files = ReadBookConfig.getAllPicBgStr().mapNotNull(BackgroundFiles::name).distinct()
+                .map { BackgroundFiles.target(directory, it) }
+            AppWebDav.upBgs(files.toTypedArray())
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            AppLog.put("背景图片上传失败：${e.localizedMessage}")
+            messages.add(context.getString(R.string.backup_bg_error))
         }
         return messages.joinToString("\n").also { AppLog.put(it) }
     }
@@ -284,15 +257,35 @@ object Backup {
     @Throws(Exception::class)
     @Suppress("SameParameterValue")
     private fun copyBackup(context: Context, uri: Uri, fileName: String) {
+        require(fileName == File(fileName).name)
         val treeDoc = DocumentFile.fromTreeUri(context, uri)!!
-        treeDoc.findFile(fileName)?.delete()
-        val fileDoc = treeDoc.createFile("", fileName)
+        val previous = treeDoc.findFile(fileName)
+        check(previous == null || previous.isFile)
+        val pending = if (previous == null) fileName else "pending-${UUID.randomUUID()}.zip"
+        val fileDoc = treeDoc.createFile("", pending)
             ?: throw NoStackTraceException("创建文件失败")
-        val outputS = fileDoc.openOutputStream()
-            ?: throw NoStackTraceException("打开OutputStream失败")
-        outputS.use {
-            FileInputStream(zipFilePath).use { inputS ->
-                inputS.copyTo(outputS)
+        check(fileDoc.uri != previous?.uri)
+        var installed = false
+        var moved = false
+        try {
+            val source = File(zipFilePath)
+            val output = fileDoc.openOutputStream() ?: throw NoStackTraceException("打开OutputStream失败")
+            output.use { out -> source.inputStream().use { check(it.copyTo(out) == source.length()) } }
+            val length = fileDoc.length()
+            check(length == source.length() || (length <= 0 && previous == null)) { "无法确认本地备份写入完整" }
+            if (previous != null) {
+                // SAF has no atomic replace. Keep the old file if the provider cannot rename.
+                moved = previous.renameTo("previous-${UUID.randomUUID()}.zip")
+                check(moved && fileDoc.renameTo(fileName) && fileDoc.name == fileName) {
+                    "备份目录不支持安全替换"
+                }
+            }
+            installed = true
+            previous?.delete()
+        } finally {
+            if (!installed) {
+                fileDoc.delete()
+                if (moved) previous?.renameTo(fileName)
             }
         }
     }
@@ -300,16 +293,19 @@ object Backup {
     @Throws(Exception::class)
     @Suppress("SameParameterValue")
     private fun copyBackup(rootFile: File, fileName: String) {
-        FileInputStream(File(zipFilePath)).use { inputS ->
-            val file = FileUtils.createFileIfNotExist(rootFile, fileName)
-            FileOutputStream(file).use { outputS ->
-                inputS.copyTo(outputS)
+        require(fileName == File(fileName).name)
+        File(rootFile, fileName).replaceFromTemp { temp ->
+            val source = File(zipFilePath)
+            temp.outputStream().use { output ->
+                source.inputStream().use { check(it.copyTo(output) == source.length()) }
+                output.fd.sync()
             }
         }
     }
 
-    fun clearCache() {
+    suspend fun clearCache() = mutex.withLock {
         FileUtils.delete(backupPath)
         FileUtils.delete(zipFilePath)
+        Unit
     }
 }

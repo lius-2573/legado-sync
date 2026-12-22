@@ -133,7 +133,7 @@ object ReadBookConfig {
 
     fun getAllPicBgStr(): ArrayList<String> {
         val list = arrayListOf<String>()
-        configList.forEach {
+        (configList + shareConfig).forEach {
             if (it.bgType == 2) {
                 list.add(it.bgStr)
             }

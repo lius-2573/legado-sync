@@ -829,7 +829,7 @@
     <string name="progress_sync_status">阅读进度同步状态</string>
     <string name="progress_sync_no_status">暂无同步记录</string>
     <string name="progress_sync_never">暂无</string>
-    <string name="progress_sync_details">%1$s\n上次同步成功：%2$s\n点击查看应用日志</string>
+    <string name="progress_sync_details">%1$s\n上次同步成功：%2$s\n点击查看同步日志</string>
     <string name="create_bookmark_error">创建书签失败</string>
     <string name="single_url">单 URL</string>
     <string name="export_bookshelf">导出书单</string>

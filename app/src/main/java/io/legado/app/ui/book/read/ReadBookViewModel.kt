@@ -16,7 +16,10 @@ import io.legado.app.data.entities.BookChapter
 import io.legado.app.data.entities.BookProgress
 import io.legado.app.exception.NoStackTraceException
 import io.legado.app.help.AppWebDav
+import io.legado.app.help.OrdinaryProgressPolicy
+import io.legado.app.help.ProgressPolicy
 import io.legado.app.help.ProgressSync
+import io.legado.app.help.SyncDiagnostics
 import io.legado.app.help.book.BookHelp
 import io.legado.app.help.book.ContentProcessor
 import io.legado.app.help.book.isEpub
@@ -28,6 +31,7 @@ import io.legado.app.help.book.removeType
 import io.legado.app.help.book.simulatedTotalChapterNum
 import io.legado.app.help.config.AppConfig
 import io.legado.app.help.coroutine.Coroutine
+import io.legado.app.lib.webdav.Authorization
 import io.legado.app.model.ImageProvider
 import io.legado.app.model.ReadAloud
 import io.legado.app.model.ReadBook
@@ -46,6 +50,7 @@ import io.legado.app.utils.mapParallelSafe
 import io.legado.app.utils.postEvent
 import io.legado.app.utils.toStringArray
 import io.legado.app.utils.toastOnUi
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.flow
@@ -54,6 +59,7 @@ import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.onEmpty
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.take
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
@@ -73,6 +79,8 @@ class ReadBookViewModel(application: Application) : BaseViewModel(application) {
     private var changeSourceCoroutine: Coroutine<*>? = null
     private val accessIssueIdGenerator = AtomicLong(0L)
     private var lastLocalBookAccessIssue: LocalBookAccessIssue? = null
+    private val progressRequestId = AtomicLong()
+    @Volatile private var progressChoice: ProgressChoice? = null
 
     init {
         AppConfig.detectClickArea()
@@ -82,6 +90,7 @@ class ReadBookViewModel(application: Application) : BaseViewModel(application) {
      * 初始化
      */
     fun initData(intent: Intent, success: (() -> Unit)? = null) {
+        invalidateProgressRequest()
         execute {
             ReadBook.inBookshelf = intent.getBooleanExtra("inBookshelf", true)
             ReadBook.tocChanged = intent.getBooleanExtra("tocChanged", false)
@@ -145,6 +154,7 @@ class ReadBookViewModel(application: Application) : BaseViewModel(application) {
             ReadBook.chapterChanged = false
         } else if (ReadBook.chapterChanged) {
             // 有章节跳转不同步阅读进度
+            if (AppConfig.syncBookProgress) AppWebDav.markExplicitJump(book)
             ReadBook.chapterChanged = false
         } else if (!isSameBook || !BaseReadAloudService.isRun) {
             syncBookProgress(book)
@@ -438,42 +448,130 @@ class ReadBookViewModel(application: Application) : BaseViewModel(application) {
         return true
     }
 
-    /**
-     * 同步进度
-     */
+    private class ProgressRequest(val id: Long, val book: Book, val auth: Authorization) {
+        val url = book.bookUrl
+        val local = BookProgress(book).copy(
+            durChapterIndex = ReadBook.durChapterIndex, durChapterPos = ReadBook.durChapterPos
+        )
+    }
+
+    private class ProgressChoice(val request: ProgressRequest, val remote: BookProgress?)
+
+    private fun invalidateProgressRequest(): Long {
+        progressChoice = null
+        return progressRequestId.incrementAndGet()
+    }
+
+    private fun ProgressRequest.sameSession() = id == progressRequestId.get() && book === ReadBook.book &&
+        book.bookUrl == url && book.name == local.name && book.author == local.author &&
+        auth === AppWebDav.authorization && AppConfig.syncBookProgress && !AppConfig.timedProgressSync
+
+    private fun ProgressRequest.isCurrent() = sameSession() && book.durChapterTime == local.durChapterTime &&
+        ReadBook.durChapterIndex == local.durChapterIndex && ReadBook.durChapterPos == local.durChapterPos
+
     fun syncBookProgress(
         book: Book,
+        onMissing: ((local: BookProgress) -> Unit)? = null,
         alertSync: ((progress: BookProgress) -> Unit)? = null
     ) {
-        if (!AppConfig.syncBookProgress) return
+        if (!AppConfig.syncBookProgress || book !== ReadBook.book) return
         if (AppConfig.timedProgressSync) {
             // Manual checks must observe the same pending edits and version guards as polling.
             ProgressSync.flush()
             return
         }
+        val auth = AppWebDav.authorization ?: return
+        val request = ProgressRequest(invalidateProgressRequest(), book, auth)
+        val manual = alertSync != null || onMissing != null
         execute {
-            AppWebDav.getBookProgress(book)
-                ?: throw NoStackTraceException("没有进度")
-        }.onError {
-            AppLog.put("拉取阅读进度失败《${book.name}》\n${it.localizedMessage}", it)
-        }.onSuccess { progress ->
-            if (progress.durChapterIndex < book.durChapterIndex ||
-                (progress.durChapterIndex == book.durChapterIndex
-                        && progress.durChapterPos < book.durChapterPos)
-            ) {
-                alertSync?.invoke(progress)
-            } else if (progress.durChapterIndex < book.simulatedTotalChapterNum()) {
-                ReadBook.setProgress(progress)
-                AppLog.put("自动同步阅读进度成功《${book.name}》 ${progress.durChapterTitle}")
+            AppWebDav.withOrdinaryProgress(request.local, auth, manual) { _, _, remote ->
+                val accepted = withContext(Dispatchers.Main.immediate) {
+                    if (!request.isCurrent()) return@withContext false
+                    if (remote == null) {
+                        if (onMissing != null) {
+                            progressChoice = ProgressChoice(request, null)
+                            onMissing(request.local)
+                        }
+                        return@withContext false
+                    }
+                    checkReaderTarget(remote)
+                    val action = OrdinaryProgressPolicy.decide(request.local, remote)
+                    when {
+                        action == ProgressPolicy.Action.KEEP -> true
+                        action == ProgressPolicy.Action.PULL && !ProgressSync.hasPendingOrProtected(request.local) -> {
+                            ReadBook.applyCloudProgress(remote)
+                            true
+                        }
+                        else -> {
+                            SyncDiagnostics.report("阅读进度有差异，请手动核对", remote)
+                            if (alertSync != null) {
+                                progressChoice = ProgressChoice(request, remote)
+                                alertSync(remote)
+                            }
+                            false
+                        }
+                    }
+                }
+                if (accepted && remote != null && request.sameSession()) {
+                    if (manual) ProgressSync.confirmOrdinary(remote)
+                    SyncDiagnostics.report("已核对阅读进度", remote, true)
+                }
             }
-        }
+        }.onError { reportProgressError(request, it, manual) }
+    }
 
+    /** A dialog can outlive a page turn, book switch, account change or another device's edit. */
+    fun confirmCloudProgress(progress: BookProgress, useLocal: Boolean = false) {
+        val choice = progressChoice ?: return
+        val request = choice.request
+        if (progress !== (choice.remote ?: request.local)) return
+        progressChoice = null
+        if (!request.isCurrent()) return
+        execute {
+            AppWebDav.withOrdinaryProgress(request.local, request.auth, manual = true) { dav, version, remote ->
+                check(remote == choice.remote) { "云端进度已变化，请重新同步" }
+                val target = if (useLocal) request.local.copy(durChapterTime = System.currentTimeMillis())
+                    else checkNotNull(remote)
+                withContext(Dispatchers.Main.immediate) {
+                    check(request.isCurrent()) { "本机阅读位置已变化，请重新同步" }
+                    checkReaderTarget(target)
+                    if (!useLocal) ReadBook.applyCloudProgress(target)
+                }
+                val result = if (useLocal) {
+                    check(target.durChapterTime > (remote?.durChapterTime ?: 0L)) { "请校准设备时间后重试" }
+                    val uploaded = AppWebDav.writeOrdinaryProgress(dav, version, target, confirmed = true)
+                    withContext(Dispatchers.Main.immediate) {
+                        check(request.isCurrent()) { "阅读位置已变化，请重新核对" }
+                        ReadBook.saveRead(cloud = uploaded)
+                    }
+                    uploaded
+                } else target
+                if (request.sameSession()) {
+                    ProgressSync.confirmOrdinary(result)
+                    SyncDiagnostics.report("已确认阅读进度", result, true)
+                }
+            }
+        }.onError { reportProgressError(request, it, true) }
+    }
+
+    private fun checkReaderTarget(p: BookProgress) {
+        check(OrdinaryProgressPolicy.valid(p) && p.durChapterIndex < ReadBook.chapterSize &&
+            p.durChapterIndex < ReadBook.simulatedChapterSize) { "进度超出当前目录，请先刷新目录" }
+    }
+
+    private fun reportProgressError(request: ProgressRequest, error: Throwable, manual: Boolean) {
+        if (!request.sameSession()) return
+        val message = "核对阅读进度失败：${AppWebDav.progressError(error)}"
+        AppLog.put(message)
+        SyncDiagnostics.report(message)
+        if (manual) context.toastOnUi(message)
     }
 
     /**
      * 换源
      */
     fun changeTo(book: Book, toc: List<BookChapter>) {
+        invalidateProgressRequest()
         changeSourceCoroutine?.cancel()
         changeSourceCoroutine = execute {
             ReadBook.upMsg(context.getString(R.string.loading))
@@ -542,6 +640,7 @@ class ReadBookViewModel(application: Application) : BaseViewModel(application) {
     }
 
     fun openChapter(index: Int, durChapterPos: Int = 0, success: (() -> Unit)? = null) {
+        invalidateProgressRequest()
         ReadBook.openChapter(index, durChapterPos, success)
     }
 
@@ -768,6 +867,7 @@ class ReadBookViewModel(application: Application) : BaseViewModel(application) {
     }
 
     override fun onCleared() {
+        invalidateProgressRequest()
         super.onCleared()
         if (BaseReadAloudService.isRun && BaseReadAloudService.pause) {
             ReadAloud.stop(context)
