@@ -728,7 +728,13 @@
     <string name="auto_page_speed">自动翻页速度</string>
     <string name="sort_by_url">地址排序</string>
     <string name="backup_summary">本地和 WebDav 一起备份</string>
-    <string name="restore_summary">优先从 WebDav 恢复，长按从本地恢复</string>
+    <string name="restore_summary">点击选择 WebDAV 备份，长按选择本地备份。可仅恢复阅读进度或完整恢复。</string>
+    <string name="restore_mode_title">选择恢复方式</string>
+    <string name="restore_newer_backup">发现较新的 WebDAV 备份\n%1$s</string>
+    <string name="restore_progress_only">仅恢复阅读进度\n用备份覆盖已有书籍的进度，保留本机布局和设置</string>
+    <string name="restore_full">完整恢复\n恢复书架、书源、布局和其他设置</string>
+    <string name="restore_progress_count">已恢复 %1$d 本书的阅读进度</string>
+    <string name="restore_progress_empty">没有可恢复的进度，请确认本机书架上有同名、同作者的书</string>
     <string name="import_old_summary">选择旧版备份文件夹</string>
     <string name="enabled">已启用</string>
     <string name="disabled">已禁用</string>

@@ -3,6 +3,7 @@ package io.legado.app.help.storage
 import android.content.Context
 import android.net.Uri
 import androidx.documentfile.provider.DocumentFile
+import androidx.room.withTransaction
 import io.legado.app.BuildConfig
 import io.legado.app.R
 import io.legado.app.constant.AppConst.androidId
@@ -50,44 +51,58 @@ import io.legado.app.utils.openInputStream
 import io.legado.app.utils.toastOnUi
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers.Main
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import splitties.init.appCtx
 import java.io.File
 import java.io.FileInputStream
+import java.io.InputStream
+import kotlin.coroutines.coroutineContext
+
+enum class RestoreMode { PROGRESS_ONLY, FULL }
 
 /**
  * 恢复
  */
 object Restore {
 
-    suspend fun restore(context: Context, uri: Uri) = Backup.mutex.withLock {
-        kotlin.runCatching {
-            FileUtils.delete(Backup.backupPath)
-            if (uri.isContentScheme()) {
-                DocumentFile.fromSingleUri(context, uri)!!.openInputStream()!!.use {
-                    ZipUtils.unZipToPath(it, Backup.backupPath)
-                }
-            } else {
-                ZipUtils.unZipToPath(File(uri.path!!), Backup.backupPath)
-            }
-        }.onFailure {
-            AppLog.put("复制解压文件出错\n${it.localizedMessage}", it)
-            return@withLock
+    suspend fun restore(context: Context, uri: Uri, mode: RestoreMode): Unit = Backup.mutex.withLock {
+        val input = if (uri.isContentScheme()) {
+            DocumentFile.fromSingleUri(context, uri)!!.openInputStream()!!
+        } else {
+            FileInputStream(uri.path!!)
         }
-        kotlin.runCatching {
-            restore(Backup.backupPath)
-            LocalConfig.lastBackup = System.currentTimeMillis()
-        }.onFailure {
-            if (it is CancellationException) throw it
-            appCtx.toastOnUi("恢复备份出错\n${it.localizedMessage}")
-            AppLog.put("恢复备份出错\n${it.localizedMessage}", it)
-        }
-        Unit
+        input.use { restoreArchive(it, mode) }
+        if (mode == RestoreMode.FULL) LocalConfig.lastBackup = System.currentTimeMillis()
     }
 
-    suspend fun restore(path: String) {
+    /** Both callers hold Backup.mutex. Choose the scope before extracting anything. */
+    internal suspend fun restoreArchive(input: InputStream, mode: RestoreMode) {
+        when (mode) {
+            RestoreMode.PROGRESS_ONLY -> {
+                val positions = ProgressRestore.read(input)
+                val restored = appDb.withTransaction {
+                    positions.sumOf { p ->
+                        coroutineContext.ensureActive()
+                        appDb.bookDao.restoreProgress(
+                            p.name, p.author, p.durChapterIndex, p.durChapterPos, p.durChapterTitle, p.durChapterTime
+                        )
+                    }
+                }
+                if (restored == 0) appCtx.toastOnUi(R.string.restore_progress_empty)
+                else appCtx.toastOnUi(appCtx.getString(R.string.restore_progress_count, restored))
+            }
+            RestoreMode.FULL -> {
+                FileUtils.delete(Backup.backupPath)
+                ZipUtils.unZipToPath(input, Backup.backupPath)
+                restoreFull(Backup.backupPath)
+            }
+        }
+    }
+
+    private suspend fun restoreFull(path: String) {
         val aes = BackupAES()
         var fileFailures = 0
         fileToListT<Book>(path, "bookshelf.json")?.let {

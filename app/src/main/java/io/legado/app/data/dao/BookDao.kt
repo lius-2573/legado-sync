@@ -147,6 +147,19 @@ interface BookDao {
     @Query("update books set durChapterPos = :pos where bookUrl = :bookUrl")
     fun upProgress(bookUrl: String, pos: Int)
 
+    // The same local file can have different URIs on different devices. Match the unique shelf key.
+    @Query(
+        """
+        UPDATE books SET durChapterIndex = :chapterIndex, durChapterPos = :position,
+            durChapterTitle = :title, durChapterTime = :time
+        WHERE name = :name AND author = :author AND (type & ${BookType.notShelf}) = 0
+            AND (totalChapterNum = 0 OR :chapterIndex < totalChapterNum)
+        """
+    )
+    fun restoreProgress(
+        name: String, author: String, chapterIndex: Int, position: Int, title: String?, time: Long
+    ): Int
+
     @Query("update books set `group` = :newGroupId where `group` = :oldGroupId")
     fun upGroup(oldGroupId: Long, newGroupId: Long)
 

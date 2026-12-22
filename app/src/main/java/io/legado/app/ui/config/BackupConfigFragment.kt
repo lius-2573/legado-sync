@@ -27,6 +27,7 @@ import io.legado.app.help.storage.Backup
 import io.legado.app.help.storage.BackupConfig
 import io.legado.app.help.storage.ImportOldData
 import io.legado.app.help.storage.Restore
+import io.legado.app.help.storage.RestoreMode
 import io.legado.app.lib.dialogs.alert
 import io.legado.app.lib.dialogs.selector
 import io.legado.app.lib.permission.Permissions
@@ -105,16 +106,7 @@ class BackupConfigFragment : PreferenceFragment(),
     }
     private val restoreDoc = registerForActivityResult(HandleFileContract()) {
         it.uri?.let { uri ->
-            waitDialog.setText("恢复中…")
-            waitDialog.show()
-            val task = Coroutine.async {
-                Restore.restore(appCtx, uri)
-            }.onFinally {
-                waitDialog.dismiss()
-            }
-            waitDialog.setOnCancelListener {
-                task.cancel()
-            }
+            restoreBackup { mode -> Restore.restore(appCtx, uri, mode) }
         }
     }
     private val restoreOld = registerForActivityResult(HandleFileContract()) {
@@ -402,7 +394,7 @@ class BackupConfigFragment : PreferenceFragment(),
                 ) { _, index ->
                     if (index in 0 until names.size) {
                         listView.post {
-                            restoreWebDav(names[index])
+                            restoreBackup { mode -> AppWebDav.restoreWebDav(names[index], mode) }
                         }
                     }
                 }
@@ -412,19 +404,21 @@ class BackupConfigFragment : PreferenceFragment(),
         }
     }
 
-    private fun restoreWebDav(name: String) {
-        waitDialog.setText("恢复中…")
-        waitDialog.show()
-        val task = Coroutine.async {
-            AppWebDav.restoreWebDav(name)
-        }.onError {
-            AppLog.put("WebDav恢复出错\n${it.localizedMessage}", it)
-            appCtx.toastOnUi("WebDav恢复出错\n${it.localizedMessage}")
-        }.onFinally {
-            waitDialog.dismiss()
-        }
-        waitDialog.setOnCancelListener {
-            task.cancel()
+    private fun restoreBackup(restore: suspend (RestoreMode) -> Unit) {
+        requireContext().showRestoreModeDialog { mode ->
+            waitDialog.setText(R.string.on_restore)
+            waitDialog.show()
+            val task = Coroutine.async {
+                restore(mode)
+            }.onError {
+                AppLog.put("恢复备份出错\n${it.localizedMessage}", it)
+                appCtx.toastOnUi("${appCtx.getString(R.string.restore_fail)}\n${it.localizedMessage}")
+            }.onFinally {
+                waitDialog.dismiss()
+            }
+            waitDialog.setOnCancelListener {
+                task.cancel()
+            }
         }
     }
 

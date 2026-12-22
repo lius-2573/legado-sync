@@ -11,13 +11,13 @@ import io.legado.app.exception.NoStackTraceException
 import io.legado.app.help.config.AppConfig
 import io.legado.app.help.storage.Backup
 import io.legado.app.help.storage.Restore
+import io.legado.app.help.storage.RestoreMode
 import io.legado.app.lib.webdav.Authorization
 import io.legado.app.lib.webdav.WebDav
 import io.legado.app.lib.webdav.WebDavException
 import io.legado.app.lib.webdav.WebDavFile
 import io.legado.app.model.remote.RemoteBookWebDav
 import io.legado.app.utils.*
-import io.legado.app.utils.compress.ZipUtils
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.withLock
 import splitties.init.appCtx
@@ -109,13 +109,11 @@ object AppWebDav {
     }
 
     @Throws(WebDavException::class)
-    suspend fun restoreWebDav(name: String) = Backup.mutex.withLock {
+    suspend fun restoreWebDav(name: String, mode: RestoreMode) = Backup.mutex.withLock {
         checkNotNull(authorization) { "请先配置 WebDAV" }.let {
             val webDav = WebDav(rootWebDavUrl + name, it)
             webDav.downloadTo(Backup.zipFilePath, true)
-            FileUtils.delete(Backup.backupPath)
-            ZipUtils.unZipToPath(File(Backup.zipFilePath), Backup.backupPath)
-            Restore.restore(Backup.backupPath)
+            File(Backup.zipFilePath).inputStream().use { Restore.restoreArchive(it, mode) }
         }
     }
 
