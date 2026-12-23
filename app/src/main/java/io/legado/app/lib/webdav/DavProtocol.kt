@@ -1,5 +1,6 @@
 package io.legado.app.lib.webdav
 
+import okhttp3.HttpUrl
 import java.lang.ref.WeakReference
 import java.time.OffsetDateTime
 import java.time.format.DateTimeFormatter
@@ -22,11 +23,22 @@ internal object DavProtocol {
 
     fun strongETag(value: String?) = value?.takeIf { strongTag.matches(it) }
 
-    fun writeCondition(exists: Boolean, etag: String?, modified: String?): Pair<String, String> {
+    // Nutstore expects its unquoted token verbatim in If-Match. This is not a
+    // standard strong ETag and must not enable conditional GET / cache reuse.
+    private val nutstoreTag = Regex("[A-Za-z0-9._~+/:=-]+")
+
+    inline fun writeCondition(
+        exists: Boolean, etag: String?, modified: String?, target: HttpUrl? = null,
+        missing: () -> Pair<String, String> = { error("缺少有效 WebDAV 文件版本，暂停覆盖") }
+    ): Pair<String, String> {
         if (!exists) return "If-None-Match" to "*"
         strongETag(etag)?.let { return "If-Match" to it }
+        if (target != null && target.isHttps && target.host == "dav.jianguoyun.com" &&
+            target.port == 443 && target.encodedPath.startsWith("/dav/") &&
+            etag != null && !etag.startsWith("W/", ignoreCase = true) && nutstoreTag.matches(etag)
+        ) return "If-Match" to etag
         if (modified != null && modifiedMillis(modified) != null) return "If-Unmodified-Since" to modified
-        error("缺少有效 WebDAV 文件版本，暂停覆盖")
+        return missing()
     }
 }
 

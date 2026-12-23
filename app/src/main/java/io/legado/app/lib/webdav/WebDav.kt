@@ -12,6 +12,7 @@ import io.legado.app.utils.*
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers.IO
 import kotlinx.coroutines.withContext
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.Interceptor
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.RequestBody.Companion.asRequestBody
@@ -128,6 +129,8 @@ open class WebDav(
         webDavClient.newCallResponse {
             url(target)
             header("Cache-Control", "no-cache")
+            // Compression proxies may weaken or strip the progress file's ETag.
+            header("Accept-Encoding", "identity")
             // Last-Modified has only second precision; it cannot validate a fast-changing position.
             cached?.etag?.let { header("If-None-Match", it) }
         }.use {
@@ -144,9 +147,8 @@ open class WebDav(
                     cached
                 }
                 200 -> {
-                    val body = requireNotNull(it.body)
-                    check(!body.source().request(64 * 1024L + 1)) { "云端进度文件过大" }
-                    val version = Version(body.string(), it.header("ETag"), it.header("Last-Modified"))
+                    val version = Version(it.progressText(), it.headers("ETag").singleOrNull(),
+                        it.headers("Last-Modified").singleOrNull())
                     versions.store(target, snapshot, version.takeIf { v -> DavProtocol.strongETag(v.etag) != null })
                     version
                 }
@@ -155,14 +157,8 @@ open class WebDav(
         }
     }
 
-    internal suspend fun writeVersion(json: String, old: Version?) = davRequest {
-        val target = requireNotNull(httpUrl)
-        val (key, value) = DavProtocol.writeCondition(old != null, old?.etag, old?.modified)
-        webDavClient.newCallResponse {
-            url(target)
-            header(key, value)
-            put(json.toRequestBody("application/json".toMediaType()))
-        }.use { if (it.code !in listOf(200, 201, 204)) throw DavHttpFailure(it.code) }
+    internal suspend fun writeVersion(json: String, old: Version?, checkCurrent: () -> Unit) = davRequest {
+        webDavClient.putProgress(requireNotNull(httpUrl).toHttpUrl(), json, old, checkCurrent)
     }
 
     /**

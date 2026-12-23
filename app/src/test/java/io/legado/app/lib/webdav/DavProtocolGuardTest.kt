@@ -1,5 +1,6 @@
 package io.legado.app.lib.webdav
 
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -25,6 +26,21 @@ class DavProtocolGuardTest {
         assertEquals("If-Unmodified-Since" to gmt, DavProtocol.writeCondition(true, "W/\"abc\"", gmt))
         for (value in listOf(null, "", "*", "W/\"weak\"", "\"a\", \"b\"", "invalid")) {
             assertTrue(runCatching { DavProtocol.writeCondition(true, value, "bad date") }.isFailure)
+        }
+    }
+
+    @Test fun nutstoreAcceptsOneBareWriteTokenOnlyOnItsOwnEndpoint() {
+        val target = "https://dav.jianguoyun.com/dav/bookProgress/book.json".toHttpUrl()
+        val token = "a13f87c4-2"
+        assertEquals("If-Match" to token, DavProtocol.writeCondition(true, token, null, target))
+        assertNull(DavProtocol.strongETag(token))
+        for (url in listOf("https://dav.jianguoyun.com.example.org/dav/", "http://dav.jianguoyun.com/dav/",
+            "https://dav.jianguoyun.com:8443/dav/", "https://example.org/dav/")) {
+            assertTrue(runCatching { DavProtocol.writeCondition(true, token, null, url.toHttpUrl()) }.isFailure)
+        }
+        for (bad in listOf(null, "", "*", "a*b", "W/\"weak\"", "w/bare", "a,b", "a b", "\"a\", \"b\"", "a\r\nb")) {
+            assertTrue(runCatching { DavProtocol.writeCondition(true, bad, null, target) }.isFailure)
+            assertEquals("If-Unmodified-Since" to gmt, DavProtocol.writeCondition(true, bad, gmt, target))
         }
     }
 

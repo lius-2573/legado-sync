@@ -354,7 +354,9 @@ object AppWebDav {
         checkOrdinary(local, dav.authorization, confirmed)
         check(OrdinaryProgressPolicy.valid(local)) { "本机进度无效" }
         val uploaded = local.copy(deviceName = SyncOptions.deviceName)
-        dav.writeVersion(GSON.toJson(uploaded), version)
+        dav.writeVersion(GSON.toJson(uploaded), version) {
+            checkOrdinary(local, dav.authorization, confirmed)
+        }
         checkOrdinary(local, dav.authorization, confirmed)
         SyncDiagnostics.report("已上传阅读进度", uploaded, true)
         return uploaded

@@ -467,9 +467,12 @@ object ProgressSync {
                     check(time > maxOf(seen, requireNotNull(remote).durChapterTime)) { "请先校准设备时间" }
                     uploaded = local.copy(durChapterTime = time)
                 }
-                if (snapshot != prefs.getString(id, null) || path != prefix() || !AppConfig.timedProgressSync ||
-                    auth !== AppWebDav.authorization) return false
-                dav.writeVersion(GSON.toJson(uploaded), version)
+                fun stillCurrent() = snapshot == prefs.getString(id, null) && path == prefix() &&
+                    AppConfig.timedProgressSync && auth === AppWebDav.authorization
+                if (!stillCurrent()) return false
+                dav.writeVersion(GSON.toJson(uploaded), version) {
+                    check(stillCurrent()) { "本机进度或同步配置已变化" }
+                }
             }
             Action.PULL -> {
                 val applied = withContext(Dispatchers.Main) {
